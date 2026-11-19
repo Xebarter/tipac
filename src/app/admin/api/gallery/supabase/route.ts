@@ -57,14 +57,19 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = createSupabaseAdmin();
-    const fileExtension = file.name.split(".").pop()?.toLowerCase();
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExtension}`;
-    const filePath = `gallery/${fileName}`;
+    const ext = (file.name.split(".").pop() || "jpg")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+    const filePath = `images/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext || "jpg"}`;
     const buffer = Buffer.from(await file.arrayBuffer());
 
     const { error: uploadError } = await supabase.storage
       .from("gallery")
-      .upload(filePath, buffer, { contentType: file.type });
+      .upload(filePath, buffer, {
+        contentType: file.type,
+        cacheControl: "3600",
+        upsert: false,
+      });
 
     if (uploadError) throw uploadError;
 
@@ -76,7 +81,7 @@ export async function POST(request: NextRequest) {
       .from("gallery_images")
       .insert({
         url: publicUrl,
-        filename: fileName,
+        filename: filePath,
         original_name: file.name,
       })
       .select()
@@ -130,9 +135,17 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Image not found" }, { status: 404 });
     }
 
+    // Support both legacy paths (`gallery/…`) and current (`images/…` or bare filename)
+    const storagePath = image.filename.includes("/")
+      ? image.filename
+      : `images/${image.filename}`;
+    const legacyPath = image.filename.includes("/")
+      ? null
+      : `gallery/${image.filename}`;
+
     const { error: deleteStorageError } = await supabase.storage
       .from("gallery")
-      .remove([`gallery/${image.filename}`]);
+      .remove([storagePath, ...(legacyPath ? [legacyPath] : [])]);
 
     if (deleteStorageError) throw deleteStorageError;
 

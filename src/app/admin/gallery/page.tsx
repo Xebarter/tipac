@@ -48,25 +48,18 @@ export default function AdminGalleryManagement() {
   }, []);
 
   const uploadSingleFile = async (file: File) => {
-    const storagePath = `images/${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name}`;
+    const formData = new FormData();
+    formData.append("file", file);
 
-    const { data: uploadData, error: uploadError } = await supabase.storage
-      .from("gallery")
-      .upload(storagePath, file, {
-        cacheControl: "3600",
-        upsert: false,
-      });
-
-    if (uploadError) throw uploadError;
-
-    const { error: insertError } = await supabase.from("gallery_images").insert({
-      filename: uploadData.path,
-      original_name: file.name,
-      url: supabase.storage.from("gallery").getPublicUrl(uploadData.path).data
-        .publicUrl,
+    const response = await fetch("/admin/api/gallery/supabase", {
+      method: "POST",
+      body: formData,
     });
 
-    if (insertError) throw insertError;
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload?.error || `Upload failed (${response.status})`);
+    }
   };
 
   const handleFiles = useCallback(
@@ -210,28 +203,15 @@ export default function AdminGalleryManagement() {
     }
 
     try {
-      // Delete from storage first
-      const { data: imageData } = await supabase
-        .from('gallery_images')
-        .select('filename')
-        .eq('id', id)
-        .single();
-
-      if (imageData?.filename) {
-        const { error: deleteStorageError } = await supabase.storage
-          .from('gallery')
-          .remove([imageData.filename]);
-
-        if (deleteStorageError) throw deleteStorageError;
+      const response = await fetch("/admin/api/gallery/supabase", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.error || `Delete failed (${response.status})`);
       }
-
-      // Delete from DB
-      const { error: deleteDbError } = await supabase
-        .from('gallery_images')
-        .delete()
-        .eq('id', id);
-
-      if (deleteDbError) throw deleteDbError;
 
       setUploadStatus({ message: `"${filename}" deleted successfully.` });
       await loadImages();

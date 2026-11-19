@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabaseClient";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
@@ -26,33 +25,19 @@ export function Events() {
     const fetchEvents = async () => {
       try {
         setLoading(true);
-        const { data, error } = await supabase
-          .from("events")
-          .select(`
-            id,
-            title,
-            date,
-            time,
-            location,
-            description,
-            image_url,
-            is_published,
-            sponsor_logos
-          `)
-          .eq("is_published", true)
-          .gte("date", new Date().toISOString().split("T")[0]) // Only future events
-          .order("date", { ascending: true })
-          .limit(3); // Limit to 3 events on the home page
+        setError(null);
 
-        if (error) {
-          console.error("Supabase error:", error);
-          throw new Error(`Supabase error: ${error.message}`);
+        const res = await fetch("/api/events/upcoming?limit=3");
+        const payload = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          throw new Error(payload?.error || `Failed to load events (${res.status})`);
         }
 
-        setEvents(data || []);
+        setEvents(payload.events || []);
       } catch (err) {
-        console.error("Error fetching events:", err);
-        setError("Failed to load events. Please try again later.");
+        const message = err instanceof Error ? err.message : "Failed to load events. Please try again later.";
+        setError(message);
       } finally {
         setLoading(false);
       }
@@ -145,7 +130,7 @@ export function Events() {
               ? 'grid-cols-1 md:grid-cols-2'
               : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
             }`}>
-            {events.map((event, index) => {
+            {events.map((event) => {
               return (
                 <div
                   key={event.id}
@@ -164,10 +149,8 @@ export function Events() {
                         alt={event.title}
                         className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                         onError={(e) => {
-                          // Handle broken image links by hiding the image and showing the placeholder
                           const target = e.target as HTMLImageElement;
                           target.style.display = 'none';
-                          // Find the parent div and add a class to show the placeholder
                           const parentDiv = target.closest('div.relative');
                           if (parentDiv) {
                             parentDiv.classList.add('show-placeholder');
@@ -176,7 +159,6 @@ export function Events() {
                       />
                     ) : null}
 
-                    {/* Fallback placeholder when there's no image or image fails to load */}
                     {(!event.image_url || event.image_url.trim() === '') && (
                       <div className={`w-full h-full bg-slate-100 flex items-center justify-center`}>
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -196,7 +178,6 @@ export function Events() {
                     </div>
                   </div>
 
-                  {/* Event Details */}
                   <div className={`p-8 flex flex-col flex-grow ${events.length === 1 ? 'lg:w-[55%]' : ''}`}>
                     <div className={`flex flex-col gap-2 mb-4`}>
                       <div className="flex items-center text-slate-500 text-sm font-medium">
@@ -228,7 +209,6 @@ export function Events() {
                       {event.description}
                     </p>
 
-                    {/* Sponsor Logos Section */}
                     {event.sponsor_logos && event.sponsor_logos.length > 0 && (
                       <div className="mb-6">
                         <div className="flex items-center mb-3">

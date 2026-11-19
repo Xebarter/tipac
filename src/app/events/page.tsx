@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabaseClient";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -31,24 +30,17 @@ export default function EventsPage() {
     const fetchEvents = async () => {
       try {
         setLoading(true);
-        const { data, error } = await supabase
-          .from("events")
-          .select("*")
-          .eq("is_published", true)
-          .gte("date", new Date().toISOString().split("T")[0]) // Only future events
-          .order("date", { ascending: true });
+        setError(null);
 
-        if (error) {
-          console.error("Supabase error:", error);
-          console.error("Error code:", error.code);
-          console.error("Error message:", error.message);
-          console.error("Error details:", error.details);
-          throw new Error(`Supabase error: ${error.message} (code: ${error.code})`);
+        const res = await fetch("/api/events/upcoming");
+        const payload = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          throw new Error(payload?.error || `Failed to load events (${res.status})`);
         }
 
-        setEvents(data || []);
+        setEvents(payload.events || []);
       } catch (err) {
-        console.error("Error fetching events:", err);
         if (err instanceof Error) {
           setError(`Failed to load events: ${err.message}`);
         } else {
