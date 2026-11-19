@@ -214,30 +214,25 @@ export default function EditEvent() {
   };
 
   const uploadImage = async (file: File): Promise<string> => {
-    try {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `events/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("folder", "events");
 
-      // Instead of checking if bucket exists, directly attempt to upload
-      // This avoids issues with listBuckets permissions or other problems
-      const { data, error } = await supabase.storage
-        .from('gallery')
-        .upload(fileName, file, {
-          cacheControl: '3600',
-          upsert: false
-        });
+    const response = await fetch("/admin/api/storage/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const data = await response.json().catch(() => ({}));
 
-      if (error) throw error;
-
-      const { data: { publicUrl } } = supabase.storage
-        .from('gallery')
-        .getPublicUrl(fileName);
-
-      return publicUrl;
-    } catch (error) {
-      console.error('Error uploading image:', error);
-      throw new Error('Failed to upload image');
+    if (!response.ok || !data?.url) {
+      throw new Error(
+        typeof data?.error === "string" && data.error
+          ? data.error
+          : "Failed to upload image"
+      );
     }
+
+    return data.url as string;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

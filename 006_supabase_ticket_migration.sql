@@ -28,6 +28,7 @@ ALTER TABLE tickets
 ADD COLUMN IF NOT EXISTS used BOOLEAN DEFAULT false;
 
 -- Create batches table for tracking physical ticket batches
+-- (safe if 005 already created it)
 CREATE TABLE IF NOT EXISTS batches (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
@@ -40,7 +41,8 @@ CREATE TABLE IF NOT EXISTS batches (
 -- Enable RLS on batches table
 ALTER TABLE batches ENABLE ROW LEVEL SECURITY;
 
--- Create policies for batches - Allow all operations to authenticated users
+-- Idempotent: policy may already exist from 005_supabase_batches_table.sql
+DROP POLICY IF EXISTS "Allow authenticated users to manage batches" ON batches;
 CREATE POLICY "Allow authenticated users to manage batches"
 ON batches
 FOR ALL

@@ -1,373 +1,477 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Scanner } from "@yudiel/react-qr-scanner";
+import {
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Keyboard,
+  Loader2,
+  ScanLine,
+  ShieldAlert,
+  X,
+  XCircle,
+} from "lucide-react";
+
+type VerifyResult = {
+  valid: boolean;
+  message: string;
+  ticket?: {
+    id: string;
+    used?: boolean;
+    buyer_name?: string | null;
+    buyer_phone?: string | null;
+    purchase_channel?: string | null;
+    event?: {
+      title?: string | null;
+      date?: string | null;
+      location?: string | null;
+    };
+  };
+};
 
 export default function TicketScannerPage() {
-  const [result, setResult] = useState<{ valid: boolean; message: string; ticket?: any } | null>(null);
+  const [result, setResult] = useState<VerifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ticketId, setTicketId] = useState("");
-  const [scanning, setScanning] = useState(false);
-  const [showPopup, setShowPopup] = useState(false);
-  const [recentlyMarkedUsedId, setRecentlyMarkedUsedId] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [scanning, setScanning] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const [flash, setFlash] = useState<"ok" | "bad" | null>(null);
+  const cooldownRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    return () => {
-      if (successTimeoutRef.current) {
-        clearTimeout(successTimeoutRef.current);
-      }
-    };
+    // Prefer camera on entry for door staff
+    setScanning(true);
   }, []);
 
+  const vibrate = (pattern: number | number[]) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
   const extractTicketId = (rawValue: string) => {
-    if (!rawValue) {
-      return { error: "Please enter a ticket ID" } as const;
+    if (!rawValue?.trim()) {
+      return { error: "Enter a ticket ID" } as const;
     }
 
     let value = rawValue.trim();
-    if (!value) {
-      return { error: "Please enter a ticket ID" } as const;
-    }
-
     try {
       value = decodeURIComponent(value);
-    } catch (err) {
-      // Ignore decode errors and fall back to raw value
+    } catch {
+      /* keep raw */
     }
 
     const trimmed = value.trim();
-
     const tryParseJson = (input: string) => {
       try {
         return JSON.parse(input);
-      } catch (err) {
+      } catch {
         return null;
       }
     };
 
-    const parsedJson = trimmed.startsWith("{") && trimmed.endsWith("}") ? tryParseJson(trimmed) : null;
+    const parsedJson =
+      trimmed.startsWith("{") && trimmed.endsWith("}") ? tryParseJson(trimmed) : null;
 
     if (parsedJson && typeof parsedJson === "object") {
-      const ticketIdFromJson = (parsedJson as Record<string, unknown>).ticket_id ?? (parsedJson as Record<string, unknown>).id;
-      if (typeof ticketIdFromJson === "string" && ticketIdFromJson.trim()) {
-        return { ticketId: ticketIdFromJson.trim() } as const;
+      const fromJson =
+        (parsedJson as Record<string, unknown>).ticket_id ??
+        (parsedJson as Record<string, unknown>).id;
+      if (typeof fromJson === "string" && fromJson.trim()) {
+        return { ticketId: fromJson.trim() } as const;
       }
     }
 
     if (trimmed.includes("ticket_id")) {
-      const match = trimmed.match(/[\"']?ticket[_-]?id[\"'\s:=]+([0-9a-fA-F-]{8,})/i);
-      if (match && match[1]) {
-        return { ticketId: match[1] } as const;
-      }
+      const match = trimmed.match(/["']?ticket[_-]?id["'\s:=]+([0-9a-fA-F-]{8,})/i);
+      if (match?.[1]) return { ticketId: match[1] } as const;
 
       try {
-        const params = new URLSearchParams(trimmed);
-        const fromParams = params.get("ticket_id");
-        if (fromParams && fromParams.trim()) {
-          return { ticketId: fromParams.trim() } as const;
-        }
-      } catch (err) {
-        // Ignore query parsing issues
+        const fromParams = new URLSearchParams(trimmed).get("ticket_id");
+        if (fromParams?.trim()) return { ticketId: fromParams.trim() } as const;
+      } catch {
+        /* ignore */
       }
     }
 
     const sanitized = trimmed.replace(/^"|"$/g, "");
-    if (!sanitized) {
-      return { error: "Unable to extract ticket ID from QR data" } as const;
-    }
-
+    if (!sanitized) return { error: "Couldn’t read ticket from QR" } as const;
     return { ticketId: sanitized } as const;
   };
 
-  // Verify ticket with the API
-  const verifyTicket = async (id: string) => {
+  const verifyTicket = useCallback(async (id: string) => {
+    if (busy || cooldownRef.current) return;
+
+    const { ticketId: normalizedId, error: extractionError } = extractTicketId(id);
+    if (extractionError) {
+      setError(extractionError);
+      setFlash("bad");
+      vibrate(80);
+      return;
+    }
+
     try {
-      const { ticketId: normalizedId, error: extractionError } = extractTicketId(id);
-
-      if (extractionError) {
-        setError(extractionError);
-        return;
-      }
-
-      setSuccessMessage(null);
+      setBusy(true);
+      setError(null);
+      cooldownRef.current = true;
 
       const response = await fetch(`/api/tickets/verify/${encodeURIComponent(normalizedId)}`);
-      const data = await response.json();
+      const data = (await response.json()) as VerifyResult;
       setResult(data);
-      setError(null);
-      setShowPopup(true); // Show popup when we have results
-      setRecentlyMarkedUsedId(null);
+      setScanning(false);
+
+      const isAdmitReady = data.valid && data.ticket && !data.ticket.used;
+      setFlash(isAdmitReady ? "ok" : "bad");
+      vibrate(isAdmitReady ? [30, 40, 30] : [120, 60, 120]);
     } catch (err) {
-      setError("Failed to verify ticket");
       console.error(err);
+      setError("Verification failed. Try again.");
+      setFlash("bad");
+      vibrate(120);
+    } finally {
+      setBusy(false);
+      setTimeout(() => {
+        cooldownRef.current = false;
+      }, 900);
+      setTimeout(() => setFlash(null), 700);
     }
-  };
+  }, [busy]);
 
-  // Handle QR scan result
   const handleScan = (detectedCodes: { rawValue: string }[]) => {
-    if (detectedCodes && detectedCodes.length > 0) {
-      const data = detectedCodes[0].rawValue;
-      if (data) {
-        setScanning(false);
-        verifyTicket(data);
-      }
-    }
+    if (!detectedCodes?.length || busy || cooldownRef.current || result) return;
+    const data = detectedCodes[0]?.rawValue;
+    if (data) verifyTicket(data);
   };
 
-  // Mark ticket as used
   const markAsUsed = async () => {
-    if (!result?.ticket?.id) return;
-    
+    if (!result?.ticket?.id || marking) return false;
+
     try {
+      setMarking(true);
+      setError(null);
       const response = await fetch(`/api/tickets/verify/${result.ticket.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ used: true })
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ used: true }),
       });
-      
       const data = await response.json();
-      
-      if (data.valid) {
-        // Immediately update the UI to show the ticket as used
+
+      if (data.valid || response.ok) {
         setResult({
           ...result,
-          ticket: {
-            ...result.ticket,
-            used: true
-          },
-          message: "Ticket marked as used successfully"
+          valid: true,
+          message: "Admitted",
+          ticket: { ...result.ticket, used: true },
         });
-        setRecentlyMarkedUsedId(result.ticket.id);
-        setSuccessMessage("Ticket marked as used successfully");
-        if (successTimeoutRef.current) {
-          clearTimeout(successTimeoutRef.current);
-        }
-        successTimeoutRef.current = setTimeout(() => {
-          setSuccessMessage(null);
-          successTimeoutRef.current = null;
-        }, 4000);
-        return true; // Successfully marked as used
-      } else {
-        setError(data.message || "Failed to mark ticket as used");
-        return false;
+        setFlash("ok");
+        vibrate([40, 30, 40, 30, 40]);
+        setTimeout(() => {
+          setResult(null);
+          setScanning(true);
+          setFlash(null);
+        }, 900);
+        return true;
       }
-    } catch (err) {
-      setError("Failed to mark ticket as used");
-      console.error(err);
+
+      setError(data.message || "Couldn’t mark as used");
+      setFlash("bad");
       return false;
+    } catch (err) {
+      console.error(err);
+      setError("Couldn’t mark as used");
+      setFlash("bad");
+      return false;
+    } finally {
+      setMarking(false);
     }
   };
 
-  // Close popup and reset state
-  const closePopup = () => {
-    setShowPopup(false);
+  const scanNext = () => {
     setResult(null);
-    setScanning(true); // Automatically restart scanning
-    setRecentlyMarkedUsedId(null);
+    setError(null);
+    setTicketId("");
+    setShowManual(false);
+    setScanning(true);
   };
 
-  // Mark as used and close popup
-  const handleMarkAsUsed = async () => {
-    const success = await markAsUsed();
-    if (success) {
-      // Wait a moment to show the success message, then close the popup
-      setTimeout(() => {
-        closePopup();
-      }, 1500);
-    }
-    // If not successful, keep the popup open to show the error
-  };
+  const canAdmit = Boolean(result?.valid && result.ticket && !result.ticket.used);
+  const alreadyUsed = Boolean(result?.ticket?.used);
+  const eventTitle = result?.ticket?.event?.title || "Event ticket";
 
   return (
-    <section className="py-8 md:py-16 bg-gradient-to-br from-indigo-50 via-purple-50 to-pink-50 relative overflow-hidden min-h-screen">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(139,92,246,0.1)_0%,transparent_70%)] pointer-events-none" />
-      
-      {/* Decorative elements */}
-      <div className="hidden md:block absolute top-0 left-0 w-72 h-72 bg-gradient-to-r from-purple-400/20 to-indigo-400/20 rounded-full blur-3xl pointer-events-none -translate-x-1/2 -translate-y-1/2" />
-      <div className="hidden md:block absolute bottom-0 right-0 w-96 h-96 bg-gradient-to-r from-pink-400/20 to-rose-400/20 rounded-full blur-3xl pointer-events-none translate-x-1/2 translate-y-1/2" />
-      <div className="hidden md:block absolute top-1/3 right-1/4 w-64 h-64 bg-gradient-to-r from-cyan-400/20 to-blue-400/20 rounded-full blur-3xl pointer-events-none" />
-      
-      <div className="max-w-4xl mx-auto px-4 relative z-10">
-        <div className="text-center mb-8 md:mb-12">
-          <div className="inline-block mb-4">
-            <span className="bg-gradient-to-r from-purple-600 to-pink-600 text-white text-xs font-semibold px-3 py-1 md:px-4 md:py-1.5 rounded-full shadow">
-              Admin
-            </span>
-          </div>
-          <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold text-gray-900 mb-3 md:mb-4 bg-clip-text bg-gradient-to-r from-purple-600 via-pink-600 to-rose-500">
-            Ticket Verification
-          </h1>
-          <p className="text-gray-600 max-w-2xl mx-auto text-base md:text-lg">
-            Scan QR codes or manually enter ticket IDs to verify authenticity
-          </p>
+    <div className="relative mx-auto max-w-lg space-y-3 sm:space-y-4">
+      {/* Flash overlay for instant feedback */}
+      {flash && (
+        <div
+          className={`pointer-events-none fixed inset-0 z-[60] transition-opacity duration-300 ${
+            flash === "ok" ? "bg-emerald-500/25" : "bg-rose-500/30"
+          }`}
+          aria-hidden
+        />
+      )}
+
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-gray-900 sm:text-2xl">Verify Ticket</h1>
+          <p className="mt-0.5 text-sm text-gray-500">Scan QR · Admit · Scan next</p>
         </div>
-
-        {successMessage && (
-          <div className="max-w-2xl mx-auto mb-6 md:mb-8">
-            <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-green-700 text-center text-sm md:text-base">
-              {successMessage}
-            </div>
-          </div>
-        )}
-
-        {/* QR Scanner Section */}
-        <div 
-          className={`max-w-2xl mx-auto bg-white/70 backdrop-blur-sm rounded-2xl border border-gray-100 p-4 md:p-6 mb-6 md:mb-8 cursor-pointer transition-all duration-200 hover:shadow-lg ${scanning ? 'ring-2 ring-purple-500' : ''}`}
-          onClick={() => setScanning(!scanning)}
+        <button
+          type="button"
+          onClick={() => {
+            setShowManual((v) => !v);
+            setTimeout(() => inputRef.current?.focus(), 50);
+          }}
+          className="inline-flex h-11 items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3.5 text-sm font-semibold text-gray-700 shadow-sm active:scale-[0.98]"
         >
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 md:gap-0 mb-4">
-            <h2 className="text-lg md:text-xl font-semibold text-gray-900">QR Code Scanner</h2>
-            <Button 
-              onClick={(e) => {
-                e.stopPropagation();
-                setScanning(!scanning);
-              }}
-              className="w-full sm:w-auto bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 shadow-lg text-sm md:text-base"
-            >
-              {scanning ? "Stop Scanner" : "Start Scanner"}
-            </Button>
-          </div>
-          
-          {scanning && (
-            <div className="mt-4">
+          <Keyboard className="h-4 w-4" />
+          Manual
+        </button>
+      </div>
+
+      {/* Camera / idle */}
+      <div className="overflow-hidden rounded-2xl border border-gray-200 bg-slate-950 shadow-lg">
+        <div className="relative aspect-[3/4] max-h-[min(62dvh,560px)] w-full sm:aspect-video sm:max-h-none">
+          {scanning && !result ? (
+            <>
               <Scanner
-                onScan={(result) => handleScan(result)}
-                onError={(error) => {
-                  console.error(error);
-                  setError("Failed to scan QR code");
+                onScan={handleScan}
+                onError={(err) => {
+                  console.error(err);
+                  setError("Camera error. Use Manual entry or allow camera access.");
+                  setScanning(false);
                 }}
                 constraints={{ facingMode: "environment" }}
-                className="w-full"
+                styles={{
+                  container: { width: "100%", height: "100%" },
+                  video: { objectFit: "cover", width: "100%", height: "100%" },
+                }}
+                components={{ finder: false }}
               />
-              <p className="text-gray-600 text-center mt-2 text-sm md:text-base">Point your camera at a QR code</p>
+              {/* Viewfinder frame */}
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8">
+                <div className="relative h-48 w-48 rounded-2xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] sm:h-56 sm:w-56">
+                  <span className="absolute -left-0.5 -top-0.5 h-6 w-6 rounded-tl-xl border-l-4 border-t-4 border-emerald-400" />
+                  <span className="absolute -right-0.5 -top-0.5 h-6 w-6 rounded-tr-xl border-r-4 border-t-4 border-emerald-400" />
+                  <span className="absolute -bottom-0.5 -left-0.5 h-6 w-6 rounded-bl-xl border-b-4 border-l-4 border-emerald-400" />
+                  <span className="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-br-xl border-b-4 border-r-4 border-emerald-400" />
+                  <ScanLine className="absolute inset-x-3 top-1/2 h-5 w-auto -translate-y-1/2 text-emerald-300/80" />
+                </div>
+              </div>
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pb-4 pt-10 text-center">
+                <p className="text-sm font-medium text-white">
+                  {busy ? "Checking…" : "Hold QR inside the frame"}
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-4 bg-gradient-to-b from-slate-900 to-slate-950 px-6 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
+                <Camera className="h-8 w-8 text-white/80" />
+              </div>
+              <div>
+                <p className="text-base font-semibold text-white">Camera paused</p>
+                <p className="mt-1 text-sm text-white/60">Start scanning when you’re ready</p>
+              </div>
+              <button
+                type="button"
+                onClick={scanNext}
+                className="inline-flex h-12 items-center gap-2 rounded-xl bg-emerald-500 px-5 text-base font-bold text-white shadow-lg shadow-emerald-500/30 active:scale-[0.98]"
+              >
+                <Camera className="h-5 w-5" />
+                Start scanner
+              </button>
             </div>
           )}
-          
-          {!scanning && (
-            <div className="text-center py-6 md:py-8">
-              <div className="mx-auto w-12 h-12 md:w-16 md:h-16 bg-gradient-to-r from-purple-100 to-pink-100 rounded-full flex items-center justify-center mb-3 md:mb-4 shadow-inner">
-                <svg className="w-6 h-6 md:w-8 md:h-8 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path>
-                </svg>
-              </div>
-              <p className="text-gray-600 text-sm md:text-base">
-                Tap anywhere on this card to start scanning QR codes
-              </p>
+
+          {busy && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/40">
+              <Loader2 className="h-10 w-10 animate-spin text-white" />
             </div>
           )}
         </div>
 
-        <div className="max-w-2xl mx-auto bg-white/70 backdrop-blur-sm rounded-2xl border border-gray-100 p-4 md:p-6 shadow-sm">
-          <h2 className="text-lg md:text-xl font-semibold text-gray-900 mb-3 md:mb-4">Manual Verification</h2>
-          
-          <div className="flex flex-col sm:flex-row space-y-2 sm:space-y-0 sm:space-x-2 mb-3 md:mb-4">
+        <div className="flex gap-2 border-t border-white/10 bg-slate-900 p-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (scanning) {
+                setScanning(false);
+              } else {
+                setResult(null);
+                setError(null);
+                setScanning(true);
+              }
+            }}
+            className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-white/10 text-sm font-semibold text-white active:scale-[0.98]"
+          >
+            {scanning && !result ? (
+              <>
+                <CameraOff className="h-4 w-4" /> Stop
+              </>
+            ) : (
+              <>
+                <Camera className="h-4 w-4" /> Scan
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Manual entry (collapsed by default) */}
+      {showManual && (
+        <form
+          className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            verifyTicket(ticketId);
+          }}
+        >
+          <label htmlFor="ticket-id" className="mb-2 block text-sm font-semibold text-gray-800">
+            Ticket ID
+          </label>
+          <div className="flex gap-2">
             <input
+              ref={inputRef}
+              id="ticket-id"
               type="text"
+              inputMode="text"
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
               value={ticketId}
               onChange={(e) => setTicketId(e.target.value)}
-              placeholder="Enter ticket ID"
-              className="flex-grow px-3 py-2 md:px-4 md:py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/80 text-sm md:text-base"
+              placeholder="Paste or type ID"
+              className="h-12 min-w-0 flex-1 rounded-xl border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/30"
             />
-            <Button 
-              onClick={() => verifyTicket(ticketId)} 
-              className="w-full sm:w-auto bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 shadow-lg text-sm md:text-base"
+            <button
+              type="submit"
+              disabled={busy || !ticketId.trim()}
+              className="h-12 shrink-0 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white disabled:opacity-50 active:scale-[0.98]"
             >
-              Verify
-            </Button>
+              Check
+            </button>
           </div>
-          
-          <p className="text-gray-600 text-xs md:text-sm">
-            Enter a ticket ID manually if you can't scan the QR code
-          </p>
+        </form>
+      )}
+
+      {error && !result && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-3 text-sm font-medium text-rose-700">
+          {error}
         </div>
+      )}
 
-        {/* Results Popup */}
-        {showPopup && result && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-100 max-h-[90vh] overflow-y-auto">
-              <div className="p-4 md:p-6">
-                <div className="flex justify-between items-start mb-4">
-                  <h3 className="text-lg md:text-xl font-bold text-gray-900">
-                    {result.valid ? "Valid Ticket" : "Invalid Ticket"}
-                  </h3>
-                  <button 
-                    onClick={closePopup}
-                    className="text-gray-500 hover:text-gray-700"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 md:h-6 md:w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
+      {/* Result sheet */}
+      {result && (
+        <div className="fixed inset-x-0 bottom-0 z-[55] lg:static lg:z-auto">
+          <div className="mx-auto max-w-lg rounded-t-3xl border border-gray-200 bg-white p-4 shadow-[0_-12px_40px_rgba(15,23,42,0.18)] pb-[max(1rem,env(safe-area-inset-bottom))] lg:rounded-2xl lg:pb-4 lg:shadow-sm">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-gray-200 lg:hidden" aria-hidden />
+
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <div
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+                    canAdmit
+                      ? "bg-emerald-100 text-emerald-600"
+                      : alreadyUsed
+                        ? "bg-amber-100 text-amber-600"
+                        : "bg-rose-100 text-rose-600"
+                  }`}
+                >
+                  {canAdmit ? (
+                    <CheckCircle2 className="h-7 w-7" />
+                  ) : alreadyUsed ? (
+                    <ShieldAlert className="h-7 w-7" />
+                  ) : (
+                    <XCircle className="h-7 w-7" />
+                  )}
                 </div>
-                
-                {result.valid && result.ticket ? (
-                  <div className="space-y-4">
-                    <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-xl p-4 border border-purple-100">
-                      <h4 className="font-bold text-gray-900 mb-2 text-base md:text-lg">{result.ticket.event_title}</h4>
-                      <div className="space-y-2 text-sm text-gray-700">
-                        <p><span className="font-medium">Ticket ID:</span> {result.ticket.id.substring(0, 8)}...</p>
-                        <p><span className="font-medium">Type:</span> {result.ticket.ticket_type_name}</p>
-                        <p><span className="font-medium">Batch:</span> {result.ticket.batch_name}</p>
-                        <p><span className="font-medium">Purchased:</span> {new Date(result.ticket.created_at).toLocaleString()}</p>
-                      </div>
-                    </div>
-                    
-                    <div className={`p-4 rounded-xl ${
-                      result.ticket.used 
-                        ? "bg-rose-50 border border-rose-200" 
-                        : "bg-green-50 border border-green-200"
-                    }`}>
-                      <div className="flex items-center">
-                        {result.ticket.used ? (
-                          <>
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-rose-500 mr-2" viewBox="0 0 20 20" fill="currentColor">
-                              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414-1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                            </svg>
-                            <span className="font-medium text-rose-700 text-sm md:text-base">Already Used</span>
-                          </>
-                        ) : (
-                          <>
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-green-500 mr-2" viewBox="0 0 20 20" fill="currentColor">
-                              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                            </svg>
-                            <span className="font-medium text-green-700 text-sm md:text-base">Valid Ticket</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
+                <div className="min-w-0">
+                  <p
+                    className={`text-lg font-bold leading-tight ${
+                      canAdmit ? "text-emerald-700" : alreadyUsed ? "text-amber-700" : "text-rose-700"
+                    }`}
+                  >
+                    {canAdmit ? "Valid — admit guest" : alreadyUsed ? "Already used" : "Invalid ticket"}
+                  </p>
+                  <p className="mt-0.5 truncate text-sm text-gray-600">{eventTitle}</p>
+                  {result.message && (
+                    <p className="mt-1 text-xs text-gray-500">{result.message}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={scanNext}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
 
-                    {!result.ticket.used && (
-                      <Button 
-                        onClick={handleMarkAsUsed}
-                        className="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 shadow-lg text-sm md:text-base"
-                      >
-                        Mark as Used
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-                    <p className="text-red-700 text-sm md:text-base">{result.message}</p>
+            {result.ticket && (
+              <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-gray-50 p-3 text-sm">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">ID</p>
+                  <p className="font-mono text-gray-900">{result.ticket.id.slice(0, 8)}…</p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Guest</p>
+                  <p className="truncate text-gray-900">{result.ticket.buyer_name || "—"}</p>
+                </div>
+                {result.ticket.event?.location && (
+                  <div className="col-span-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Venue</p>
+                    <p className="text-gray-900">{result.ticket.event.location}</p>
                   </div>
                 )}
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {error && (
-          <div className="max-w-2xl mx-auto mt-6 md:mt-8">
-            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 shadow-sm">
-              <p className="text-red-700 text-center text-sm md:text-base">{error}</p>
+            {error && (
+              <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
+            )}
+
+            <div className="flex flex-col gap-2">
+              {canAdmit && (
+                <button
+                  type="button"
+                  onClick={markAsUsed}
+                  disabled={marking}
+                  className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-lg font-bold text-white shadow-lg shadow-emerald-600/30 disabled:opacity-60 active:scale-[0.99]"
+                >
+                  {marking ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" /> Admitting…
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-6 w-6" /> Admit guest
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={scanNext}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white text-base font-semibold text-gray-800 active:scale-[0.99]"
+              >
+                <Camera className="h-5 w-5" />
+                Scan next
+              </button>
             </div>
           </div>
-        )}
-      </div>
-    </section>
+        </div>
+      )}
+    </div>
   );
 }

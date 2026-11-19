@@ -17,7 +17,7 @@ export default function AdminLogin() {
     if (email === "admin@tipac.com" && password === "Admin123") {
       // Set a cookie for authentication
       document.cookie = "admin_session=authenticated; path=/; max-age=3600";
-      router.push("/admin");
+      router.push("/admin/verify");
       router.refresh();
     } else {
       setError("Invalid credentials. Please check your email and password.");

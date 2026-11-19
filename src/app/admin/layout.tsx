@@ -23,12 +23,12 @@ export default async function AdminLayout({
       <Sidebar />
 
       {/* Main column */}
-      <div className="flex flex-col flex-1 min-w-0">
-        {/* Mobile header — hidden on lg+ via CSS inside the component */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile header + bottom bar — hidden on lg+ via CSS inside the component */}
         <Header />
 
-        {/* Page content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        {/* Page content — extra bottom padding clears the mobile action bar */}
+        <main className="flex-1 p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 lg:p-8 lg:pb-8">
           {children}
         </main>
       </div>

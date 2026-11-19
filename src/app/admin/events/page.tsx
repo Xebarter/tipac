@@ -50,6 +50,7 @@ export default function AdminEventsManagement() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [eventImageFile, setEventImageFile] = useState<File | null>(null);
   const [editingEvent, setEditingEvent] = useState<Event | null>(null);
   const [showTicketForm, setShowTicketForm] = useState<{ eventId: string, show: boolean } | null>(null);
   const [ticketTypes, setTicketTypes] = useState<TicketType[]>([]);
@@ -169,6 +170,8 @@ export default function AdminEventsManagement() {
       return;
     }
 
+    setEventImageFile(file);
+    setError(null);
     // Generate preview
     const preview = URL.createObjectURL(file);
     setPreviewUrl(preview);
@@ -206,33 +209,25 @@ export default function AdminEventsManagement() {
   };
 
   const uploadImage = async (file: File): Promise<string> => {
-    try {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `events/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("folder", "events");
 
-      // Instead of checking if bucket exists, directly attempt to upload
-      // This avoids issues with listBuckets permissions or other problems
-      const { data, error } = await supabase.storage
-        .from('gallery')
-        .upload(fileName, file, {
-          cacheControl: '3600',
-          upsert: false
-        });
+    const response = await fetch("/admin/api/storage/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const data = await response.json().catch(() => ({}));
 
-      if (error) {
-        console.error('Storage upload error:', error);
-        throw new Error(`Failed to upload image: ${error.message}`);
-      }
-
-      const { data: { publicUrl } } = supabase.storage
-        .from('gallery')
-        .getPublicUrl(fileName);
-
-      return publicUrl;
-    } catch (error: any) {
-      console.error('Error uploading image:', error);
-      throw new Error(`Failed to upload image: ${error.message || error.toString()}`);
+    if (!response.ok || !data?.url) {
+      throw new Error(
+        typeof data?.error === "string" && data.error
+          ? data.error
+          : "Failed to upload image"
+      );
     }
+
+    return data.url as string;
   };
 
   const handleCreateEvent = async (e: React.FormEvent) => {
@@ -244,6 +239,12 @@ export default function AdminEventsManagement() {
       // Validate required fields
       if (!newEvent.title.trim() || !newEvent.date || !newEvent.location.trim()) {
         throw new Error('Title, date, and location are required');
+      }
+
+      // Upload event banner if a file was chosen (takes priority over URL field)
+      let imageUrl = newEvent.image_url.trim() || null;
+      if (eventImageFile) {
+        imageUrl = await uploadImage(eventImageFile);
       }
 
       // Upload organizer logo if file is selected
@@ -268,7 +269,7 @@ export default function AdminEventsManagement() {
         date: newEvent.date,
         time: newEvent.time,
         location: newEvent.location.trim(),
-        image_url: newEvent.image_url || null,
+        image_url: imageUrl,
         is_published: newEvent.is_published,
         organizer_name: newEvent.organizer_name || null,
         organizer_logo_url: organizerLogoUrl || null,
@@ -360,54 +361,6 @@ export default function AdminEventsManagement() {
     }
   };
 
-  const runBestEffortDelete = async (table: string, match: Record<string, any>) => {
-    const { error } = await supabase.from(table).delete().match(match);
-    // Some deployments may not have all optional tables; treat "missing table" as non-fatal.
-    if (error && (error as any).code?.toString?.() !== "42P01") {
-      throw error;
-    }
-  };
-
-  const archiveEvent = async (id: string) => {
-    // Delete non-essential, event-scoped data
-    await runBestEffortDelete('event_participants', { event_id: id });
-    await runBestEffortDelete('batches', { event_id: id });
-    await runBestEffortDelete('invitation_cards', { event_id: id });
-    await runBestEffortDelete('invitation_card_batches', { event_id: id });
-    await runBestEffortDelete('event_sponsors', { event_id: id });
-
-    // Scrub non-essential event fields but keep the record for ticket history
-    const { error: updateError } = await supabase
-      .from('events')
-      .update({
-        is_published: false,
-        description: null,
-        image_url: null,
-        sponsor_logos: null,
-      })
-      .eq('id', id);
-
-    if (updateError) throw updateError;
-  };
-
-  const hardDeleteEvent = async (id: string) => {
-    // First delete tickets to avoid FK blocks
-    const { error: ticketsError } = await supabase.from('tickets').delete().eq('event_id', id);
-    if (ticketsError) throw ticketsError;
-
-    // Best-effort cleanup for related tables
-    await runBestEffortDelete('ticket_types', { event_id: id });
-    await runBestEffortDelete('event_participants', { event_id: id });
-    await runBestEffortDelete('batches', { event_id: id });
-    await runBestEffortDelete('invitation_cards', { event_id: id });
-    await runBestEffortDelete('invitation_card_batches', { event_id: id });
-    await runBestEffortDelete('event_sponsors', { event_id: id });
-
-    // Finally delete the event itself
-    const { error: eventError } = await supabase.from('events').delete().eq('id', id);
-    if (eventError) throw eventError;
-  };
-
   const openDeleteModal = (event: Event) => {
     setDeleteTarget(event);
     setHardDeleteAck(false);
@@ -419,27 +372,46 @@ export default function AdminEventsManagement() {
     setHardDeleteAck(false);
   };
 
-  const performDelete = async (mode: 'archive' | 'hard') => {
+  const performDelete = async (mode: "archive" | "hard") => {
     if (!deleteTarget) return;
     try {
       setIsDeleting(true);
       setError(null);
       setSuccess(null);
 
-      if (mode === 'archive') {
-        await archiveEvent(deleteTarget.id);
-        setSuccess("Event deleted (archived) successfully. Tickets were preserved.");
-      } else {
-        await hardDeleteEvent(deleteTarget.id);
-        setSuccess("Event permanently deleted (including tickets).");
+      const response = await fetch("/admin/api/events/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deleteTarget.id, mode }),
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data?.error === "string" && data.error
+            ? data.error
+            : `Delete failed (${response.status})`
+        );
       }
+
+      setSuccess(
+        mode === "archive"
+          ? "Event deleted (archived) successfully. Tickets were preserved."
+          : "Event permanently deleted (including tickets)."
+      );
 
       closeDeleteModal();
       await loadEvents();
       await loadTicketTypes();
     } catch (err) {
       console.error("Delete event failed:", err);
-      setError(err instanceof Error ? err.message : "An unknown error occurred");
+      const message =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" && err && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "An unknown error occurred";
+      setError(message);
     } finally {
       setIsDeleting(false);
     }
@@ -479,6 +451,12 @@ export default function AdminEventsManagement() {
     setError(null);
 
     try {
+      // Upload event banner if a new file was chosen
+      let imageUrl = editingEvent.image_url || null;
+      if (eventImageFile) {
+        imageUrl = await uploadImage(eventImageFile);
+      }
+
       // Upload organizer logo if file is selected
       let organizerLogoUrl = editingEvent.organizer_logo_url;
       if (editingOrganizerLogoFile) {
@@ -503,7 +481,7 @@ export default function AdminEventsManagement() {
           date: editingEvent.date,
           time: editingEvent.time,
           location: editingEvent.location.trim(),
-          image_url: editingEvent.image_url || null,
+          image_url: imageUrl,
           is_published: editingEvent.is_published,
           organizer_name: editingEvent.organizer_name || null,
           organizer_logo_url: organizerLogoUrl || null,
@@ -622,8 +600,12 @@ export default function AdminEventsManagement() {
     });
     setEventTicketTypes([{ name: '', price: 0, is_active: true }]);
     setPreviewUrl(null);
+    setEventImageFile(null);
     setOrganizerLogoFile(null);
     setSponsorLogoFiles(new Map());
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   // Clean up file states when editing modal is closed
@@ -1191,6 +1173,7 @@ export default function AdminEventsManagement() {
                     });
                     setEventTicketTypes([{ name: '', price: 0, is_active: true }]);
                     setPreviewUrl(null);
+                    setEventImageFile(null);
                     if (fileInputRef.current) {
                       fileInputRef.current.value = '';
                     }
@@ -1673,7 +1656,7 @@ export default function AdminEventsManagement() {
                 <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
                   <p className="text-sm text-blue-900 font-semibold">Recommended: Archive (keep tickets)</p>
                   <p className="text-sm text-blue-800 mt-1">
-                    Removes non-essential data (participants, batches, invitation cards, sponsor links, images/description) but keeps the event record and purchased tickets.
+                    Removes non-essential data (participants, batches, sponsor links, images/description) but keeps the event record and purchased tickets.
                   </p>
                 </div>
 

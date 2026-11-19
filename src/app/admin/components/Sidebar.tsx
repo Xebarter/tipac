@@ -10,7 +10,6 @@ import {
   Ticket,
   ShieldCheck,
   Users,
-  Mailbox,
   LogOut,
   ChevronRight,
   Shield,
@@ -18,9 +17,10 @@ import {
 
 const navigation = [
   {
-    group: "Overview",
+    group: "Priority",
     items: [
-      { name: "Dashboard", href: "/admin", icon: LayoutDashboard },
+      { name: "Verify Ticket", href: "/admin/verify", icon: ShieldCheck },
+      { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
     ],
   },
   {
@@ -35,15 +35,7 @@ const navigation = [
     group: "Ticketing",
     items: [
       { name: "Tickets", href: "/admin/tickets", icon: Ticket },
-      { name: "Invitation Cards", href: "/admin/invitation-cards", icon: Mailbox },
       { name: "Applications", href: "/admin/applications", icon: Users },
-    ],
-  },
-  {
-    group: "Verification",
-    items: [
-      { name: "Verify Ticket", href: "/admin/verify", icon: ShieldCheck },
-      { name: "Verify Invitations", href: "/admin/verify-invitations", icon: ShieldCheck },
     ],
   },
 ];
@@ -91,8 +83,8 @@ export function SidebarContent({ onNavClick }: SidebarContentProps) {
             <ul className="space-y-0.5">
               {group.items.map((item) => {
                 const isActive =
-                  item.href === "/admin"
-                    ? pathname === "/admin"
+                  item.href === "/admin/dashboard"
+                    ? pathname === "/admin/dashboard"
                     : pathname.startsWith(item.href);
                 return (
                   <li key={item.name}>

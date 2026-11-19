@@ -15,15 +15,6 @@ const nextConfig = {
   },
   images: {
     formats: ["image/avif", "image/webp"],
-    domains: [
-      "source.unsplash.com",
-      "images.unsplash.com",
-      "ext.same-assets.com",
-      "ugc.same-assets.com",
-      "i.ytimg.com",
-      "via.placeholder.com",
-      ...(supabaseHostname ? [supabaseHostname] : []),
-    ],
     remotePatterns: [
       {
         protocol: "https",
@@ -54,6 +45,12 @@ const nextConfig = {
         protocol: "https",
         hostname: "via.placeholder.com",
         pathname: "/**",
+      },
+      // Any Supabase project storage host
+      {
+        protocol: "https",
+        hostname: "*.supabase.co",
+        pathname: "/storage/v1/object/public/**",
       },
       ...(supabaseHostname
         ? [
