@@ -23,6 +23,8 @@ export default function AdminGalleryManagement() {
   const [images, setImages] = useState<GalleryImage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [uploadStatus, setUploadStatus] = useState<UploadStatus | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<HTMLDivElement>(null);
@@ -36,8 +38,18 @@ export default function AdminGalleryManagement() {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      
-      setImages(data || []);
+
+      const nextImages = data || [];
+      setImages(nextImages);
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const validIds = new Set(nextImages.map((image) => image.id));
+        const next = new Set<string>();
+        prev.forEach((id) => {
+          if (validIds.has(id)) next.add(id);
+        });
+        return next;
+      });
       setUploadStatus(null); // Clear any previous status on reload
     } catch (error) {
       console.error("Error loading images:", error);
@@ -197,31 +209,85 @@ export default function AdminGalleryManagement() {
     handleFileChange(e);
   }, [handleFileChange]);
 
-  const handleDeleteImage = async (id: string, filename: string) => {
-    if (!confirm(`Are you sure you want to delete "${filename}"? This action cannot be undone.`)) {
-      return;
-    }
+  const toggleImageSelection = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const allSelected = images.length > 0 && selectedIds.size === images.length;
+  const someSelected = selectedIds.size > 0 && !allSelected;
+
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === images.length) {
+        return new Set();
+      }
+      return new Set(images.map((image) => image.id));
+    });
+  }, [images]);
+
+  const deleteImagesByIds = async (ids: string[], confirmMessage: string) => {
+    if (ids.length === 0) return;
+    if (!confirm(confirmMessage)) return;
 
     try {
+      setIsDeleting(true);
       const response = await fetch("/admin/api/gallery/supabase", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ ids }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(payload?.error || `Delete failed (${response.status})`);
       }
 
-      setUploadStatus({ message: `"${filename}" deleted successfully.` });
+      const deletedCount =
+        typeof payload?.deletedCount === "number" ? payload.deletedCount : ids.length;
+      setUploadStatus({
+        message:
+          deletedCount === 1
+            ? "1 image deleted successfully."
+            : `${deletedCount} images deleted successfully.`,
+      });
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        ids.forEach((id) => next.delete(id));
+        return next;
+      });
       await loadImages();
     } catch (error) {
       console.error("Delete error:", error);
-      setUploadStatus({ 
-        message: error instanceof Error ? error.message : "Delete failed. Please try again.", 
-        isError: true 
+      setUploadStatus({
+        message: error instanceof Error ? error.message : "Delete failed. Please try again.",
+        isError: true,
       });
+    } finally {
+      setIsDeleting(false);
     }
+  };
+
+  const handleDeleteImage = async (id: string, filename: string) => {
+    await deleteImagesByIds(
+      [id],
+      `Are you sure you want to delete "${filename}"? This action cannot be undone.`
+    );
+  };
+
+  const handleDeleteSelected = async () => {
+    const ids = Array.from(selectedIds);
+    const count = ids.length;
+    await deleteImagesByIds(
+      ids,
+      `Are you sure you want to delete ${count} selected image${count === 1 ? "" : "s"}? This action cannot be undone.`
+    );
   };
 
   const triggerFileInput = useCallback(() => {
@@ -349,18 +415,54 @@ export default function AdminGalleryManagement() {
 
       {/* Gallery Grid */}
       <div className="bg-white shadow-sm rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-          <h2 className="text-lg font-medium text-gray-900">All Images</h2>
-          <div className="relative">
-            <select className="block appearance-none bg-white border border-gray-300 text-gray-700 py-2 px-4 pr-8 rounded leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm">
-              <option>Sort by Newest</option>
-              <option>Sort by Oldest</option>
-              <option>Sort by Name (A-Z)</option>
-            </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
-              <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z" />
-              </svg>
+        <div className="px-6 py-4 border-b border-gray-200 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-medium text-gray-900">All Images</h2>
+            {images.length > 0 && (
+              <label className="inline-flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someSelected;
+                  }}
+                  onChange={toggleSelectAll}
+                  disabled={isDeleting || isUploading}
+                  className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                />
+                {allSelected ? "Deselect all" : "Select all"}
+              </label>
+            )}
+            {selectedIds.size > 0 && (
+              <span className="text-sm text-gray-500">
+                {selectedIds.size} selected
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                disabled={isDeleting || isUploading}
+                className="inline-flex items-center px-3 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isDeleting
+                  ? "Deleting..."
+                  : `Delete selected (${selectedIds.size})`}
+              </button>
+            )}
+            <div className="relative">
+              <select className="block appearance-none bg-white border border-gray-300 text-gray-700 py-2 px-4 pr-8 rounded leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm">
+                <option>Sort by Newest</option>
+                <option>Sort by Oldest</option>
+                <option>Sort by Name (A-Z)</option>
+              </select>
+              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                  <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z" />
+                </svg>
+              </div>
             </div>
           </div>
         </div>
@@ -391,8 +493,27 @@ export default function AdminGalleryManagement() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-6">
-            {images.map((image) => (
-              <div key={image.id} className="group relative bg-white rounded-lg overflow-hidden border border-gray-200 hover:shadow-md transition-all duration-200">
+            {images.map((image) => {
+              const isSelected = selectedIds.has(image.id);
+              return (
+              <div
+                key={image.id}
+                className={`group relative bg-white rounded-lg overflow-hidden border transition-all duration-200 ${
+                  isSelected
+                    ? "border-blue-500 ring-2 ring-blue-200 shadow-md"
+                    : "border-gray-200 hover:shadow-md"
+                }`}
+              >
+                <div className="absolute top-3 left-3 z-10">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleImageSelection(image.id)}
+                    disabled={isDeleting || isUploading}
+                    aria-label={`Select ${image.original_name}`}
+                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 bg-white/90"
+                  />
+                </div>
                 <div className="aspect-w-16 aspect-h-9 bg-gray-100 overflow-hidden">
                   <img
                     src={image.url}
@@ -428,7 +549,8 @@ export default function AdminGalleryManagement() {
                       </a>
                       <button
                         onClick={() => handleDeleteImage(image.id, image.original_name)}
-                        className="text-gray-400 hover:text-red-500 p-1"
+                        disabled={isDeleting || isUploading}
+                        className="text-gray-400 hover:text-red-500 p-1 disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Delete image"
                       >
                         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -439,7 +561,8 @@ export default function AdminGalleryManagement() {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -108,6 +108,14 @@ export async function POST(request: NextRequest) {
   }
 }
 
+function storagePathsForFilename(filename: string): string[] {
+  // Support both legacy paths (`gallery/…`) and current (`images/…` or bare filename)
+  if (filename.includes("/")) {
+    return [filename];
+  }
+  return [`images/${filename}`, `gallery/${filename}`];
+}
+
 export async function DELETE(request: NextRequest) {
   const adminSession = request.cookies.get("admin_session");
   if (!adminSession) {
@@ -115,48 +123,62 @@ export async function DELETE(request: NextRequest) {
   }
 
   try {
-    const { id } = await request.json();
+    const body = await request.json();
+    const ids: string[] = Array.isArray(body.ids)
+      ? body.ids.filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
+      : typeof body.id === "string" && body.id
+        ? [body.id]
+        : [];
 
-    if (!id) {
-      return NextResponse.json({ error: "Image ID is required" }, { status: 400 });
+    if (ids.length === 0) {
+      return NextResponse.json(
+        { error: "Image ID or IDs are required" },
+        { status: 400 }
+      );
     }
 
     const supabase = createSupabaseAdmin();
 
-    const { data: image, error: fetchError } = await supabase
+    const { data: images, error: fetchError } = await supabase
       .from("gallery_images")
-      .select("filename")
-      .eq("id", id)
-      .single();
+      .select("id, filename")
+      .in("id", ids);
 
     if (fetchError) throw fetchError;
 
-    if (!image) {
+    if (!images || images.length === 0) {
       return NextResponse.json({ error: "Image not found" }, { status: 404 });
     }
 
-    // Support both legacy paths (`gallery/…`) and current (`images/…` or bare filename)
-    const storagePath = image.filename.includes("/")
-      ? image.filename
-      : `images/${image.filename}`;
-    const legacyPath = image.filename.includes("/")
-      ? null
-      : `gallery/${image.filename}`;
+    const storagePaths = images.flatMap((image) =>
+      storagePathsForFilename(image.filename)
+    );
 
     const { error: deleteStorageError } = await supabase.storage
       .from("gallery")
-      .remove([storagePath, ...(legacyPath ? [legacyPath] : [])]);
+      .remove(storagePaths);
 
     if (deleteStorageError) throw deleteStorageError;
 
+    const deletedIds = images.map((image) => image.id);
     const { error: deleteRecordError } = await supabase
       .from("gallery_images")
       .delete()
-      .eq("id", id);
+      .in("id", deletedIds);
 
     if (deleteRecordError) throw deleteRecordError;
 
-    return NextResponse.json({ message: "Image deleted successfully" }, { status: 200 });
+    const count = deletedIds.length;
+    return NextResponse.json(
+      {
+        message:
+          count === 1
+            ? "Image deleted successfully"
+            : `${count} images deleted successfully`,
+        deletedCount: count,
+      },
+      { status: 200 }
+    );
   } catch (error) {
     console.error("Error deleting image from Supabase:", error);
     return NextResponse.json(
