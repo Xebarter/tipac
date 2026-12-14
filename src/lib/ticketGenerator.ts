@@ -20,6 +20,10 @@ type SponsorWithData = NonNullable<TicketData['event']['sponsor_logos']>[number]
   dataUrl: string | null;
 };
 
+// A6 width with an automatic height: the page grows to fit the whole ticket
+// (long titles, venues, many sponsors) so it always stays on a single page.
+const TICKET_PAGE_SIZE = { width: 297.64, height: 'auto' } as const;
+
 type ColumnDefinition = NonNullable<ContentColumns['columns']>[number];
 
 /**
@@ -461,7 +465,7 @@ export async function generateTicketPDF(ticketData: TicketData): Promise<Blob> {
 
   // Define the PDF document
   const docDefinition: TDocumentDefinitions = {
-    pageSize: 'A6' as const,
+    pageSize: TICKET_PAGE_SIZE,
     pageMargins: [12, 12, 12, 12] as [number, number, number, number],
     content,
     defaultStyle: {
@@ -539,24 +543,7 @@ export async function generateMultiTicketPDF(ticketsData: TicketData[]): Promise
   // Create content array for all tickets
   const content: Content[] = [];
 
-  // Add a cover page
-  content.push({
-    text: 'YOUR TIPAC TICKETS',
-    fontSize: 24,
-    bold: true,
-    color: '#8B0000',
-    alignment: 'center' as const,
-    margin: [0, 30, 0, 30]
-  });
-
-  content.push({
-    text: `Total Tickets: ${ticketsData.length}`,
-    fontSize: 16,
-    alignment: 'center' as const,
-    margin: [0, 0, 0, 50]
-  });
-
-  // Process each ticket
+  // Process each ticket (each ticket gets exactly one page)
   for (let i = 0; i < ticketsData.length; i++) {
     const ticketData = ticketsData[i];
     
@@ -939,7 +926,7 @@ export async function generateMultiTicketPDF(ticketsData: TicketData[]): Promise
 
   // Define the PDF document
   const docDefinition: TDocumentDefinitions = {
-    pageSize: 'A6' as const,
+    pageSize: TICKET_PAGE_SIZE,
     pageMargins: [12, 12, 12, 12] as [number, number, number, number],
     content,
     defaultStyle: {

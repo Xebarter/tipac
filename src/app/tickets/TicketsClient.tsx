@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -209,6 +209,8 @@ interface TicketFormProps {
   downloadableTickets: any[];
   onDownloadTicket: (ticket: any, ticketNumber?: number, totalTickets?: number) => Promise<void>;
   onDownloadAll: () => Promise<void>;
+  downloading: boolean;
+  downloadError: string | null;
   onClose: () => void;
   quantityInput: string;
   quantity: number;
@@ -231,6 +233,35 @@ function isIOSDevice(): boolean {
   return iOSByUA || iPadOSDesktopMode;
 }
 
+/**
+ * Hands a PDF blob to the browser. Call it synchronously from a tap whenever possible:
+ * iOS Safari and Android Chrome cancel downloads / new tabs that start after a long async step.
+ */
+function savePdfBlob(blob: Blob, filename: string, preOpenedWindow?: Window | null) {
+  const pdfBlob = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+  const url = URL.createObjectURL(pdfBlob);
+
+  if (preOpenedWindow && !preOpenedWindow.closed) {
+    preOpenedWindow.location.href = url;
+  } else {
+    const a = document.createElement("a");
+    a.href = url;
+    if (isIOSDevice()) {
+      // iOS ignores `download` on blob URLs; open the PDF in a new tab (Share -> Save to Files).
+      a.target = "_blank";
+      a.rel = "noopener";
+    } else {
+      a.download = filename;
+    }
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  // Revoking early cancels downloads on some mobile browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 const TicketForm: React.FC<TicketFormProps> = ({
   formData,
   onInputChange,
@@ -246,6 +277,8 @@ const TicketForm: React.FC<TicketFormProps> = ({
   downloadableTickets,
   onDownloadTicket,
   onDownloadAll,
+  downloading,
+  downloadError,
   onClose,
   quantityInput,
   quantity,
@@ -270,24 +303,49 @@ const TicketForm: React.FC<TicketFormProps> = ({
         <p className="text-gray-900 mb-1 text-lg font-semibold">You&apos;re in</p>
         <p className="text-gray-600 mb-6 text-sm">{success}</p>
         {downloadableTickets && downloadableTickets.length > 0 && (
-          <div className="mb-4">
+          <div className="mx-auto mb-3 w-full max-w-xs">
             <Button
+              type="button"
               onClick={onDownloadAll}
-              className="mb-3 w-full bg-gradient-to-r from-red-600 to-purple-700 hover:from-red-700 hover:to-purple-800 shadow-lg"
+              disabled={downloading}
+              aria-busy={downloading}
+              className="h-12 w-full touch-manipulation rounded-xl bg-gradient-to-r from-red-600 to-purple-700 px-6 text-base font-semibold text-white shadow-lg shadow-purple-900/20 transition-transform hover:from-red-700 hover:to-purple-800 active:scale-[0.98] disabled:opacity-80"
             >
-              Download {downloadableTickets.length > 1 ? "all" : "ticket"}
+              {downloading ? (
+                <>
+                  <svg className="!size-5 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden>
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  Preparing…
+                </>
+              ) : (
+                <>
+                  <svg className="!size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  </svg>
+                  {downloadableTickets.length > 1 ? "Download all tickets" : "Download ticket"}
+                </>
+              )}
             </Button>
 
+            {downloadError && (
+              <p role="alert" className="mt-2 text-center text-sm text-red-600">
+                {downloadError}
+              </p>
+            )}
+
             {downloadableTickets.length > 1 && (
-              <div className="space-y-2 max-h-32 overflow-y-auto">
+              <div className="mt-3 max-h-40 space-y-2 overflow-y-auto text-left">
                 {downloadableTickets.map((t, index) => (
-                  <div key={t.id} className="flex items-center justify-between gap-3 p-3 bg-gradient-to-r from-red-50 to-purple-50 rounded-lg border border-red-100">
-                    <div className="font-medium text-gray-800 text-sm truncate">
+                  <div key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-red-100 bg-gradient-to-r from-red-50 to-purple-50 p-2.5 pl-3.5">
+                    <div className="truncate text-sm font-medium text-gray-800">
                       #{t.id.substring(0, 8)}
                     </div>
                     <Button
+                      type="button"
                       onClick={() => onDownloadTicket(t, index + 1, downloadableTickets.length)}
-                      className="text-xs px-3 py-1.5 bg-gradient-to-r from-red-500 to-purple-600 hover:from-red-600 hover:to-purple-700 text-white rounded-lg shadow"
+                      className="h-10 min-w-[4.5rem] touch-manipulation rounded-lg bg-gradient-to-r from-red-500 to-purple-600 px-4 text-sm font-semibold text-white shadow-sm hover:from-red-600 hover:to-purple-700 active:scale-[0.97]"
                     >
                       PDF
                     </Button>
@@ -298,12 +356,16 @@ const TicketForm: React.FC<TicketFormProps> = ({
           </div>
         )}
 
-        <Button
-          onClick={onClose}
-          className="w-full bg-gradient-to-r from-red-600 to-purple-700 hover:from-red-700 hover:to-purple-800 shadow-lg"
-        >
-          Done
-        </Button>
+        <div className="mx-auto w-full max-w-xs">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            className="h-12 w-full touch-manipulation rounded-xl border-gray-300 bg-white px-6 text-base font-semibold text-gray-800 shadow-none transition-transform hover:bg-gray-50 hover:text-gray-900 active:scale-[0.98]"
+          >
+            Done
+          </Button>
+        </div>
       </div>
     ) : mmPhase === "awaiting_pin" ? (
       <div className="text-center py-4 px-2">
@@ -730,23 +792,66 @@ export default function TicketsClient({
     }
   }, []);
 
-  const onDownloadAll = useCallback(async () => {
-    // Download all tickets in a single PDF
-    try {
-      await downloadAllTickets(downloadableTickets);
-    } catch (err) {
-      console.error('Manual download failed', err);
-      // Fallback to individual downloads
-      for (let i = 0; i < downloadableTickets.length; i++) {
-        try {
-          if (i > 0) await new Promise((res) => setTimeout(res, 500));
-          await downloadTicket(downloadableTickets[i], i + 1, downloadableTickets.length);
-        } catch (err) {
-          console.error('Manual download failed for', downloadableTickets[i].id, err);
-        }
-      }
+  // Re-download from the success dialog. The PDF is pre-built in the background, so on
+  // tap the file is handed to the browser immediately (required on iOS / Android Chrome).
+  const pdfCacheRef = useRef<{ key: string; blob: Blob } | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const buildTicketsPdf = useCallback(async (tickets: any[]): Promise<Blob> => {
+    return tickets.length === 1 ? generateTicketPDF(tickets[0]) : generateMultiTicketPDF(tickets);
+  }, []);
+
+  useEffect(() => {
+    if (downloadableTickets.length === 0) {
+      pdfCacheRef.current = null;
+      return;
     }
-  }, [downloadableTickets, downloadTicket, downloadAllTickets]);
+    const key = downloadableTickets.map((t) => t.id).join(",");
+    if (pdfCacheRef.current?.key === key) return;
+    let cancelled = false;
+    buildTicketsPdf(downloadableTickets)
+      .then((blob) => {
+        if (!cancelled) pdfCacheRef.current = { key, blob };
+      })
+      .catch((err) => console.warn("Could not pre-build ticket PDF", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [downloadableTickets, buildTicketsPdf]);
+
+  const onDownloadAll = useCallback(async () => {
+    if (isDownloading || downloadableTickets.length === 0) return;
+    setDownloadError(null);
+
+    const key = downloadableTickets.map((t) => t.id).join(",");
+    const filename =
+      downloadableTickets.length === 1
+        ? `tipac-ticket-${String(downloadableTickets[0].id).substring(0, 8)}.pdf`
+        : `tipac-${downloadableTickets.length}-tickets.pdf`;
+
+    // Fast path: PDF already built -> save synchronously inside the tap.
+    const cached = pdfCacheRef.current;
+    if (cached && cached.key === key) {
+      savePdfBlob(cached.blob, filename);
+      return;
+    }
+
+    // Slow path: open the tab now (iOS blocks popups after async work), then fill it in.
+    const preOpened = isIOSDevice() ? window.open("about:blank", "_blank") : null;
+    setIsDownloading(true);
+    try {
+      const blob = await buildTicketsPdf(downloadableTickets);
+      pdfCacheRef.current = { key, blob };
+      savePdfBlob(blob, filename, preOpened);
+    } catch (err) {
+      console.error("Ticket re-download failed", err);
+      preOpened?.close();
+      setDownloadError("Couldn’t download the ticket. Please try again.");
+    } finally {
+      setIsDownloading(false);
+    }
+  }, [downloadableTickets, isDownloading, buildTicketsPdf]);
 
   // Poll mobile money until paid / failed
   useEffect(() => {
@@ -1047,11 +1152,12 @@ export default function TicketsClient({
     setIsModalOpen(false);
     setMmPhase("idle");
     setPendingTicketId(null);
-    if (success) {
+    setDownloadError(null);
+    if (success || downloadableTickets.length > 0) {
       setSuccess(null);
       setDownloadableTickets([]);
     }
-  }, [success]);
+  }, [success, downloadableTickets.length]);
 
   return (
     <main className="min-h-screen flex flex-col">
@@ -1390,6 +1496,8 @@ export default function TicketsClient({
                 downloadableTickets={downloadableTickets}
                 onDownloadTicket={downloadTicket}
                 onDownloadAll={onDownloadAll}
+                downloading={isDownloading}
+                downloadError={downloadError}
                 onClose={closeModal}
                 quantityInput={quantityInput}
                 quantity={quantity}
