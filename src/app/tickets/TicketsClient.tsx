@@ -895,17 +895,27 @@ export default function TicketsClient({
                     purchase_channel: "online",
                   };
                   setDownloadableTickets([downloadable]);
-                  try {
-                    await downloadTicket(downloadable);
-                  } catch (err) {
-                    console.warn("Auto download failed", err);
+                  // iOS blocks downloads that start after the PIN wait (and navigating to the
+                  // blob would replace this page), so there the user taps "Download ticket".
+                  if (!isIOSDevice()) {
+                    try {
+                      await downloadTicket(downloadable);
+                    } catch (err) {
+                      console.warn("Auto download failed", err);
+                    }
                   }
                 }
                 setMmStage("done");
                 await new Promise((r) => setTimeout(r, 500));
                 if (cancelled) return;
                 setMmPhase("confirmed");
-                setSuccess(event?.title ? `Ticket for ${event.title}` : "Ticket ready");
+                setSuccess(
+                  isIOSDevice()
+                    ? "Payment received. Tap Download ticket to save it."
+                    : event?.title
+                      ? `Ticket for ${event.title}`
+                      : "Ticket ready",
+                );
                 setLoading(false);
               }
               return;
@@ -949,10 +959,6 @@ export default function TicketsClient({
     e.preventDefault();
     setLoading(true);
     setError(null);
-
-    // iOS Safari blocks popups opened after async work.
-    const preOpenedDownloadWindow =
-      isIOSDevice() ? window.open("about:blank", "_blank", "noopener,noreferrer") : null;
 
     try {
       if (!selectedTicketType) {
@@ -1077,21 +1083,20 @@ export default function TicketsClient({
 
         let allDownloadsSucceeded = true;
         try {
-          await downloadAllTickets(ticketsToDownload, preOpenedDownloadWindow);
+          if (isIOSDevice()) {
+            // Navigating to a blob would replace this page; let the user tap the button instead.
+            throw new Error("ios-manual-download");
+          }
+          await downloadAllTickets(ticketsToDownload);
         } catch (downloadError) {
           console.error("Multi-ticket download failed, falling back", downloadError);
-          if (isIOSDevice() && ticketsToDownload.length > 1) {
+          if (isIOSDevice()) {
             allDownloadsSucceeded = false;
           } else {
             for (let i = 0; i < ticketsToDownload.length; i++) {
               try {
                 if (i > 0) await new Promise((res) => setTimeout(res, 500));
-                await downloadTicket(
-                  ticketsToDownload[i],
-                  i + 1,
-                  ticketsToDownload.length,
-                  i === 0 ? preOpenedDownloadWindow : null
-                );
+                await downloadTicket(ticketsToDownload[i], i + 1, ticketsToDownload.length);
               } catch (dlErr) {
                 console.error("Download failed", dlErr);
                 allDownloadsSucceeded = false;
@@ -1103,7 +1108,11 @@ export default function TicketsClient({
         if (allDownloadsSucceeded) {
           setSuccess(event?.title ? `Ticket for ${event.title}` : "Ticket ready");
         } else {
-          setSuccess("Download below if it didn’t start");
+          setSuccess(
+            isIOSDevice()
+              ? "Tap Download ticket to save it."
+              : "Download below if it didn’t start",
+          );
         }
 
         setDownloadableTickets(ticketsToDownload);

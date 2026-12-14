@@ -1,4 +1,4 @@
-import type { Content, ContentColumns, TDocumentDefinitions } from 'pdfmake/interfaces';
+import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
 
 interface TicketData {
   id: string;
@@ -20,926 +20,470 @@ type SponsorWithData = NonNullable<TicketData['event']['sponsor_logos']>[number]
   dataUrl: string | null;
 };
 
-// A6 width with an automatic height: the page grows to fit the whole ticket
-// (long titles, venues, many sponsors) so it always stays on a single page.
-const TICKET_PAGE_SIZE = { width: 297.64, height: 'auto' } as const;
+interface TicketAssets {
+  qrDataUrl: string;
+  organizerLogoDataUrl: string | null;
+  sponsors: SponsorWithData[];
+}
 
-type ColumnDefinition = NonNullable<ContentColumns['columns']>[number];
+// ISO A6 in PDF points
+const A6_WIDTH = 297.64;
+const A6_HEIGHT = 419.53;
+const PAGE_MARGIN = 12;
+const CONTENT_WIDTH = A6_WIDTH - PAGE_MARGIN * 2;
+const MIN_SCALE = 0.55;
+
+const FONTS = {
+  Roboto: {
+    normal: 'Roboto-Regular.ttf',
+    bold: 'Roboto-Medium.ttf',
+    italics: 'Roboto-Italic.ttf',
+    bolditalics: 'Roboto-MediumItalic.ttf'
+  }
+};
 
 /**
  * Pre-loads the heavy PDF libraries (pdfmake, fonts, qrcode) in the background
  * so ticket generation is near-instant once a payment is confirmed.
  */
 export function warmUpTicketGenerator(): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === 'undefined') return;
   void Promise.all([
-    import("pdfmake/build/pdfmake"),
-    import("pdfmake/build/vfs_fonts"),
-    import("qrcode"),
+    import('pdfmake/build/pdfmake'),
+    import('pdfmake/build/vfs_fonts'),
+    import('qrcode'),
   ]).catch(() => {
     /* best-effort warm-up only */
   });
 }
 
-export async function generateTicketPDF(ticketData: TicketData): Promise<Blob> {
-  // Dynamically import pdfMake only in browser environment
-  const pdfMakeModule = await import("pdfmake/build/pdfmake");
-  const pdfFontsModule = await import("pdfmake/build/vfs_fonts");
+async function loadPdfMake(): Promise<any> {
+  const pdfMakeModule = await import('pdfmake/build/pdfmake');
+  const pdfFontsModule = await import('pdfmake/build/vfs_fonts');
 
-  // Handle different module structures that might be returned
-  const pdfMake = pdfMakeModule.default || pdfMakeModule;
-  const pdfFonts = pdfFontsModule.default || pdfFontsModule;
+  const pdfMake: any = (pdfMakeModule as any).default || pdfMakeModule;
+  const pdfFonts: any = (pdfFontsModule as any).default || pdfFontsModule;
 
-  // Safely access vfs property
   let vfs: any;
-  if (pdfFonts && (pdfFonts as any).pdfMake && (pdfFonts as any).pdfMake.vfs) {
-    vfs = (pdfFonts as any).pdfMake.vfs;
-  } else if (pdfFonts && (pdfFonts as any).vfs) {
-    vfs = (pdfFonts as any).vfs;
+  if (pdfFonts && pdfFonts.pdfMake && pdfFonts.pdfMake.vfs) {
+    vfs = pdfFonts.pdfMake.vfs;
+  } else if (pdfFonts && pdfFonts.vfs) {
+    vfs = pdfFonts.vfs;
   }
-
-  // Set vfs globally for safety
   if (vfs) {
-    (pdfMake as any).vfs = vfs;
+    pdfMake.vfs = vfs;
+  }
+  return pdfMake;
+}
+
+async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
+  if (!imageUrl || typeof window === 'undefined') {
+    return null;
   }
 
-  // Define the standard fonts using the vfs
-  const fonts = {
-    Roboto: {
-      normal: 'Roboto-Regular.ttf',
-      bold: 'Roboto-Medium.ttf',
-      italics: 'Roboto-Italic.ttf',
-      bolditalics: 'Roboto-MediumItalic.ttf'
+  try {
+    const response = await fetch(imageUrl, { mode: 'cors' });
+    if (!response.ok) {
+      return null;
     }
-  };
 
-  // Approximate content width for A6 (297pt width - 24pt margins)
-  const contentWidth = 273;
+    const blob = await response.blob();
 
-  // Generate QR code as data URL
-  const QRCode = (await import("qrcode")).default;
-  const qrCodeDataUrl = await QRCode.toDataURL(ticketData.id, {
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error('Failed to read image blob'));
+      reader.readAsDataURL(blob);
+    });
+  } catch (error) {
+    console.error('Failed to fetch image for PDF rendering:', error);
+    return null;
+  }
+}
+
+async function loadTicketAssets(ticketData: TicketData): Promise<TicketAssets> {
+  const QRCode = (await import('qrcode')).default;
+  const qrDataUrl = await QRCode.toDataURL(ticketData.id, {
     width: 300,
     margin: 2,
     color: {
-      dark: "#000000",
-      light: "#ffffff"
+      dark: '#000000',
+      light: '#ffffff'
     }
   });
 
-  // Convert data URL to base64
-  const base64QR = qrCodeDataUrl.split(',')[1];
-
-  const fetchImageAsDataUrl = async (imageUrl: string): Promise<string | null> => {
-    if (!imageUrl || typeof window === 'undefined') {
-      return null;
-    }
-
-    try {
-      const response = await fetch(imageUrl, { mode: 'cors' });
-      if (!response.ok) {
-        return null;
-      }
-
-      const blob = await response.blob();
-
-      return await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = () => reject(new Error('Failed to read image blob'));
-        reader.readAsDataURL(blob);
-      });
-    } catch (error) {
-      console.error('Failed to fetch image for PDF rendering:', error);
-      return null;
-    }
-  };
-
-  const organizerLogoDataUrl = ticketData.event.organizer_logo_url
-    ? await fetchImageAsDataUrl(ticketData.event.organizer_logo_url)
-    : null;
-
-  const sponsorLogosWithData: SponsorWithData[] = ticketData.event.sponsor_logos?.length
-    ? await Promise.all(
-      ticketData.event.sponsor_logos.map(async sponsor => ({
+  const [organizerLogoDataUrl, sponsors] = await Promise.all([
+    ticketData.event.organizer_logo_url
+      ? fetchImageAsDataUrl(ticketData.event.organizer_logo_url)
+      : Promise.resolve(null),
+    Promise.all(
+      (ticketData.event.sponsor_logos || []).map(async sponsor => ({
         ...sponsor,
         dataUrl: await fetchImageAsDataUrl(sponsor.url)
       }))
     )
-    : [];
+  ]);
 
-  // Prepare content array for PDF
+  return { qrDataUrl, organizerLogoDataUrl, sponsors };
+}
+
+/**
+ * Builds the content of ONE ticket. Every size (fonts, margins, images) is
+ * multiplied by `k`, which lets us shrink the whole ticket uniformly until it
+ * fits on a single A6 page.
+ */
+function buildTicketContent(ticketData: TicketData, assets: TicketAssets, k: number): Content[] {
+  const z = (n: number) => Math.round(n * k * 100) / 100;
   const content: Content[] = [];
 
-  // ========== HEADER SECTION ==========
-  // Beautiful header with organizer branding
-  const headerStack: Content[] = [];
+  const noBorders = (padV = 0, padH = 0) => ({
+    hLineWidth: () => 0,
+    vLineWidth: () => 0,
+    paddingLeft: () => padH,
+    paddingRight: () => padH,
+    paddingTop: () => padV,
+    paddingBottom: () => padV
+  });
 
-  // Organizer Logo and Name in header with enhanced styling
-  if (organizerLogoDataUrl) {
-    headerStack.push({
+  // A full-width coloured band holding some content
+  const band = (inner: Content[], fill: string, padV: number, margin: [number, number, number, number]): Content => ({
+    table: {
+      widths: ['*'],
+      body: [[{ stack: inner, fillColor: fill, margin: [z(6), z(padV), z(6), z(padV)] as [number, number, number, number] }]]
+    },
+    layout: noBorders(),
+    margin
+  });
+
+  // ========== HEADER ==========
+  const organizerName = ticketData.event.organizer_name || 'TIPAC';
+  if (assets.organizerLogoDataUrl) {
+    content.push({
       columns: [
         {
           width: 'auto',
-          image: organizerLogoDataUrl,
-          fit: [50, 40],
-          alignment: 'center' as const,
-          margin: [0, 0, 8, 0]
+          image: assets.organizerLogoDataUrl,
+          fit: [z(50), z(40)],
+          margin: [0, 0, z(8), 0]
         },
         {
           width: '*',
-          text: ticketData.event.organizer_name || 'TIPAC',
-          fontSize: 18,
+          text: organizerName,
+          fontSize: z(18),
           bold: true,
           color: '#8B0000',
-          margin: [0, 8, 0, 0]
+          margin: [0, z(8), 0, 0]
         }
       ] as any[],
-      columnGap: 6,
-      margin: [0, 0, 0, 6]
+      columnGap: z(6),
+      margin: [0, 0, 0, z(6)]
     });
   } else {
-    headerStack.push({
-      text: ticketData.event.organizer_name || 'TIPAC',
-      fontSize: 20,
+    content.push({
+      text: organizerName,
+      fontSize: z(20),
       bold: true,
       color: '#8B0000',
       alignment: 'center' as const,
-      margin: [0, 0, 0, 8]
+      margin: [0, 0, 0, z(6)]
     });
   }
 
-  content.push({
-    stack: headerStack,
-    margin: [0, 0, 0, 4]
-  });
-
-  // Enhanced decorative divider with gradient effect
+  // Decorative divider
   content.push({
     canvas: [
-      {
-        type: 'line',
-        x1: 0,
-        y1: 0,
-        x2: contentWidth,
-        y2: 0,
-        lineWidth: 2,
-        lineColor: '#8B0000'
-      },
-      {
-        type: 'line',
-        x1: 0,
-        y1: 3,
-        x2: contentWidth,
-        y2: 3,
-        lineWidth: 1,
-        lineColor: '#FFD700'
-      }
+      { type: 'line', x1: 0, y1: 0, x2: CONTENT_WIDTH, y2: 0, lineWidth: 2, lineColor: '#8B0000' },
+      { type: 'line', x1: 0, y1: z(3), x2: CONTENT_WIDTH, y2: z(3), lineWidth: 1, lineColor: '#FFD700' }
     ],
-    margin: [0, 0, 0, 8]
+    margin: [0, 0, 0, z(8)]
   });
 
-  // Event title with enhanced styling
+  // ========== EVENT TITLE ==========
   content.push(
-    {
-      canvas: [
+    band(
+      [
         {
-          type: 'rect',
-          x: 0,
-          y: 0,
-          w: contentWidth,
-          h: 32,
-          color: '#8B0000',
-          r: 6 // rounded corners
+          text: ticketData.event.title.toUpperCase(),
+          fontSize: z(14),
+          bold: true,
+          color: 'white',
+          alignment: 'center' as const
         }
-      ]
-    },
-    {
-      text: ticketData.event.title.toUpperCase(),
-      fontSize: 14,
-      bold: true,
-      color: 'white',
-      alignment: 'center' as const,
-      margin: [0, -22, 0, 10]
-    }
+      ],
+      '#8B0000',
+      6,
+      [0, 0, 0, z(8)]
+    )
   );
 
-  // Event details with icons and better formatting
+  // ========== EVENT DETAILS ==========
+  const detailLabel = (text: string) => ({ text, bold: true, fontSize: z(9), color: '#333333' });
+  const detailValue = (text: string) => ({ text, fontSize: z(9), color: '#555555' });
+
   content.push({
     table: {
       widths: ['22%', '78%'],
       body: [
         [
-          { text: '📅 Date:', bold: true, fontSize: 9, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 1] },
-          {
-            text: new Date(ticketData.event.date).toLocaleDateString('en-US', {
+          detailLabel('Date:'),
+          detailValue(
+            new Date(ticketData.event.date).toLocaleDateString('en-US', {
               weekday: 'long',
               year: 'numeric',
               month: 'long',
               day: 'numeric'
-            }), fontSize: 9, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 1]
-          }
+            })
+          )
         ],
-        [
-          { text: '📍 Venue:', bold: true, fontSize: 9, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 1] },
-          { text: ticketData.event.location, fontSize: 9, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 1] }
-        ]
+        [detailLabel('Venue:'), detailValue(ticketData.event.location)]
       ]
     },
-    margin: [0, 0, 0, 8]
+    layout: noBorders(z(1.5), z(2)),
+    margin: [0, 0, 0, z(8)]
   });
 
-  // Ticket details header with enhanced background
-  content.push({
-    canvas: [
-      {
-        type: 'rect',
-        x: 0,
-        y: 0,
-        w: contentWidth,
-        h: 18,
-        color: '#F5F5F5',
-        r: 4
-      }
-    ]
-  });
+  // ========== TICKET INFORMATION ==========
+  content.push(
+    band(
+      [
+        {
+          text: 'TICKET INFORMATION',
+          fontSize: z(11),
+          bold: true,
+          color: '#8B0000',
+          alignment: 'center' as const
+        }
+      ],
+      '#F5F5F5',
+      3,
+      [0, 0, 0, z(4)]
+    )
+  );
 
-  content.push({
-    text: 'TICKET INFORMATION',
-    fontSize: 11,
-    bold: true,
-    color: '#8B0000',
-    alignment: 'center' as const,
-    margin: [0, -14, 0, 6]
-  });
+  const infoLabel = (text: string) => ({ text, bold: true, fontSize: z(8), color: '#333333' });
+  const infoValue = (text: string) => ({ text, fontSize: z(8), color: '#555555' });
 
-  // Ticket details in a clean table format
-  const ticketDetailsBody: any[] = [
-    [
-      { text: '🎫 Ticket ID:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-      { text: ticketData.id.substring(0, 12).toUpperCase(), fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-    ],
-    [
-      { text: '👤 Full Name:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-      { text: ticketData.buyer_name, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-    ],
-    [
-      { text: '📱 Phone Number:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-      { text: ticketData.buyer_phone, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-    ],
-    [
-      { text: '💳 Purchase Channel:', bold: true, fontSize: 8, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 2] },
-      { text: ticketData.purchase_channel, fontSize: 8, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 2] }
-    ]
+  const infoRows: any[] = [
+    [infoLabel('Ticket ID:'), infoValue(ticketData.id.substring(0, 12).toUpperCase())],
+    [infoLabel('Full Name:'), infoValue(ticketData.buyer_name)],
+    [infoLabel('Phone Number:'), infoValue(ticketData.buyer_phone)],
+    [infoLabel('Purchase Channel:'), infoValue(ticketData.purchase_channel)]
   ];
-
-  // Add confirmation code if it exists
   if (ticketData.confirmation_code) {
-    ticketDetailsBody.push([
-      { text: '✓ Confirmation Code:', bold: true, fontSize: 8, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 2] },
-      { text: ticketData.confirmation_code, fontSize: 8, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 2] }
-    ]);
+    infoRows.push([infoLabel('Confirmation Code:'), infoValue(ticketData.confirmation_code)]);
   }
 
   content.push({
     table: {
-      widths: ['35%', '65%'],
-      body: ticketDetailsBody
+      widths: ['38%', '62%'],
+      body: infoRows
     },
-    margin: [0, 0, 0, 6]
+    layout: {
+      hLineWidth: (i: number, node: any) => (i > 0 && i < node.table.body.length ? 0.5 : 0),
+      vLineWidth: () => 0,
+      hLineColor: () => '#EEEEEE',
+      paddingLeft: () => z(2),
+      paddingRight: () => z(2),
+      paddingTop: () => z(2),
+      paddingBottom: () => z(2)
+    },
+    margin: [0, 0, 0, z(6)]
   });
 
-  // QR Code section with enhanced label
+  // ========== QR CODE ==========
   content.push({
     text: 'SCAN TO VERIFY TICKET',
-    fontSize: 8,
+    fontSize: z(8),
     bold: true,
     color: '#666666',
     alignment: 'center' as const,
-    margin: [0, 4, 0, 4]
+    margin: [0, 0, 0, z(3)]
   });
 
   content.push({
-    image: `data:image/png;base64,${base64QR}`,
-    width: 90,
-    height: 90,
+    image: assets.qrDataUrl,
+    width: z(88),
+    height: z(88),
     alignment: 'center' as const,
-    margin: [0, 0, 0, 2]
+    margin: [0, 0, 0, z(2)]
   });
 
   content.push({
     text: ticketData.id.substring(0, 12).toUpperCase(),
-    fontSize: 7,
+    fontSize: z(7),
     color: '#999999',
     alignment: 'center' as const,
-    margin: [0, 0, 0, 6]
+    margin: [0, 0, 0, z(5)]
   });
 
-  // ========== FOOTER SECTION ==========
-  // Enhanced decorative divider before footer
-  content.push({
-    canvas: [
-      {
-        type: 'line',
-        x1: 0,
-        y1: 0,
-        x2: contentWidth,
-        y2: 0,
-        lineWidth: 1,
-        lineColor: '#8B0000'
-      },
-      {
-        type: 'line',
-        x1: 0,
-        y1: 3,
-        x2: contentWidth,
-        y2: 3,
-        lineWidth: 0.5,
-        lineColor: '#CCCCCC',
-        dash: { length: 4 }
-      }
-    ],
-    margin: [0, 2, 0, 6]
-  });
+  // ========== SPONSORS ==========
+  if (assets.sponsors.length > 0) {
+    content.push({
+      canvas: [
+        { type: 'line', x1: 0, y1: 0, x2: CONTENT_WIDTH, y2: 0, lineWidth: 1, lineColor: '#8B0000' },
+        { type: 'line', x1: 0, y1: z(3), x2: CONTENT_WIDTH, y2: z(3), lineWidth: 0.5, lineColor: '#CCCCCC', dash: { length: 4 } }
+      ],
+      margin: [0, 0, 0, z(5)]
+    });
 
-  // Sponsor logos section with names
-  if (sponsorLogosWithData.length > 0) {
-    const sponsorSection: Content[] = [];
-
-    // "Proudly Sponsored By" header
-    sponsorSection.push({
+    content.push({
       text: 'PROUDLY SPONSORED BY',
-      fontSize: 9,
+      fontSize: z(8),
       bold: true,
       color: '#8B0000',
       alignment: 'center' as const,
-      margin: [0, 0, 0, 4]
+      margin: [0, 0, 0, z(3)]
     });
 
-    // Add sponsor logos with names in a more compact grid layout
-    const sponsorItems: ColumnDefinition[] = [];
-
-    for (const sponsor of sponsorLogosWithData) {
+    const sponsorCells: Content[] = assets.sponsors.map(sponsor => {
       const stackItems: Content[] = [];
-
       if (sponsor.dataUrl) {
         stackItems.push({
           image: sponsor.dataUrl,
-          fit: [40, 25],
+          fit: [z(40), z(22)],
           alignment: 'center' as const,
-          margin: [0, 0, 0, 2]
+          margin: [0, 0, 0, z(1)]
         });
       }
-
       stackItems.push({
         text: sponsor.name,
-        fontSize: 5,
+        fontSize: z(5.5),
         alignment: 'center' as const,
-        color: '#555555',
-        margin: [0, 2, 0, 0]
+        color: '#555555'
       });
-
-      sponsorItems.push({
-        stack: stackItems,
-        width: '*',
-        margin: [2, 0, 2, 4]
-      });
-    }
-
-    // Arrange sponsors in rows of 3 (more balanced layout)
-    const rows: ContentColumns[] = [];
-    for (let i = 0; i < sponsorItems.length; i += 3) {
-      const rowItems = sponsorItems.slice(i, i + 3);
-      rows.push({
-        columns: rowItems,
-        alignment: 'center' as const,
-        columnGap: 4,
-        margin: [0, 0, 0, 2]
-      } as ContentColumns);
-    }
-
-    sponsorSection.push(...rows);
-
-    content.push({
-      stack: sponsorSection,
-      margin: [0, 0, 0, 6]
+      return { stack: stackItems, width: '*', margin: [z(2), 0, z(2), z(3)] } as Content;
     });
+
+    // rows of 3 sponsors; pad the last row so the columns stay evenly sized
+    for (let i = 0; i < sponsorCells.length; i += 3) {
+      const row = sponsorCells.slice(i, i + 3);
+      while (row.length < 3) {
+        row.push({ text: '', width: '*' } as Content);
+      }
+      content.push({ columns: row as any[], columnGap: z(4), margin: [0, 0, 0, z(1)] });
+    }
+
+    content.push({ text: '', margin: [0, 0, 0, z(3)] });
   }
 
-  // Final footer with enhanced thank you message
+  // ========== FOOTER ==========
   content.push(
-    {
-      canvas: [
-        {
-          type: 'rect',
-          x: 0,
-          y: 0,
-          w: contentWidth,
-          h: 24,
-          color: '#8B0000',
-          r: 4
-        }
-      ]
-    },
-    {
-      stack: [
+    band(
+      [
         {
           text: 'THANK YOU FOR YOUR PURCHASE!',
-          fontSize: 9,
+          fontSize: z(9),
           bold: true,
           color: 'white',
           alignment: 'center' as const,
-          margin: [0, 2, 0, 2]
+          margin: [0, 0, 0, z(2)]
         },
         {
           text: 'Please present this ticket at the entrance',
-          fontSize: 7,
+          fontSize: z(7),
           color: '#FFD700',
-          alignment: 'center' as const,
-          margin: [0, 0, 0, 0]
+          alignment: 'center' as const
         }
       ],
-      margin: [0, -18, 0, 0]
-    }
+      '#8B0000',
+      5,
+      [0, 0, 0, 0]
+    )
   );
 
-  // Define the PDF document
-  const docDefinition: TDocumentDefinitions = {
-    pageSize: TICKET_PAGE_SIZE,
-    pageMargins: [12, 12, 12, 12] as [number, number, number, number],
+  return content;
+}
+
+function buildDocDefinition(
+  content: Content[],
+  pageSize: TDocumentDefinitions['pageSize']
+): TDocumentDefinitions {
+  return {
+    pageSize,
+    pageMargins: [PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN] as [number, number, number, number],
     content,
-    defaultStyle: {
-      font: 'Roboto'
-    }
+    defaultStyle: { font: 'Roboto' }
   };
+}
 
-  // Create the PDF, passing the fonts definition
-  const pdfDoc = pdfMake.createPdf(docDefinition, undefined, fonts);
-
-  return new Promise<Blob>((resolve) => {
-    pdfDoc.getBlob((blob: Blob) => {
-      resolve(blob);
+/**
+ * Renders the ticket on a page of unlimited height and returns the height it
+ * actually needs (including page margins), in PDF points.
+ */
+async function measureTicketHeight(pdfMake: any, content: Content[]): Promise<number | null> {
+  try {
+    const docDefinition = buildDocDefinition(content, { width: A6_WIDTH, height: 'auto' });
+    const buffer: Uint8Array = await new Promise(resolve => {
+      pdfMake.createPdf(docDefinition, undefined, FONTS).getBuffer((result: Uint8Array) => resolve(result));
     });
+
+    const text = new TextDecoder('latin1').decode(buffer);
+    const match = text.match(/\/MediaBox\s*\[\s*0\s+0\s+[\d.]+\s+([\d.]+)\s*\]/);
+    const height = match ? parseFloat(match[1]) : NaN;
+    return Number.isFinite(height) ? height : null;
+  } catch (error) {
+    console.error('Could not measure ticket height:', error);
+    return null;
+  }
+}
+
+/**
+ * Finds the largest scale (<= 1) at which the ticket fits on one A6 page.
+ */
+async function findFitScale(pdfMake: any, ticketData: TicketData, assets: TicketAssets): Promise<number> {
+  let scale = 1;
+  const usable = A6_HEIGHT - PAGE_MARGIN * 2;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const height = await measureTicketHeight(pdfMake, buildTicketContent(ticketData, assets, scale));
+    if (height === null) return scale;
+
+    const needed = height - PAGE_MARGIN * 2;
+    // small safety gap so rounding never pushes content onto a 2nd page
+    if (needed <= usable - 2) return scale;
+
+    scale = Math.max(MIN_SCALE, scale * ((usable - 4) / needed));
+    if (scale <= MIN_SCALE) return MIN_SCALE;
+  }
+
+  return scale;
+}
+
+function renderBlob(pdfMake: any, docDefinition: TDocumentDefinitions): Promise<Blob> {
+  const pdfDoc = pdfMake.createPdf(docDefinition, undefined, FONTS);
+  return new Promise<Blob>(resolve => {
+    pdfDoc.getBlob((blob: Blob) => resolve(blob));
   });
 }
 
+/** Generates a single ticket as a one-page A6 PDF. */
+export async function generateTicketPDF(ticketData: TicketData): Promise<Blob> {
+  const pdfMake = await loadPdfMake();
+  const assets = await loadTicketAssets(ticketData);
+  const scale = await findFitScale(pdfMake, ticketData, assets);
+
+  return renderBlob(
+    pdfMake,
+    buildDocDefinition(buildTicketContent(ticketData, assets, scale), 'A6')
+  );
+}
+
+/** Generates several tickets in one PDF: exactly one A6 page per ticket. */
 export async function generateMultiTicketPDF(ticketsData: TicketData[]): Promise<Blob> {
-  // Dynamically import pdfMake only in browser environment
-  const pdfMakeModule = await import("pdfmake/build/pdfmake");
-  const pdfFontsModule = await import("pdfmake/build/vfs_fonts");
-
-  // Handle different module structures that might be returned
-  const pdfMake = pdfMakeModule.default || pdfMakeModule;
-  const pdfFonts = pdfFontsModule.default || pdfFontsModule;
-
-  // Safely access vfs property
-  let vfs: any;
-  if (pdfFonts && (pdfFonts as any).pdfMake && (pdfFonts as any).pdfMake.vfs) {
-    vfs = (pdfFonts as any).pdfMake.vfs;
-  } else if (pdfFonts && (pdfFonts as any).vfs) {
-    vfs = (pdfFonts as any).vfs;
-  }
-
-  // Set vfs globally for safety
-  if (vfs) {
-    (pdfMake as any).vfs = vfs;
-  }
-
-  // Define the standard fonts using the vfs
-  const fonts = {
-    Roboto: {
-      normal: 'Roboto-Regular.ttf',
-      bold: 'Roboto-Medium.ttf',
-      italics: 'Roboto-Italic.ttf',
-      bolditalics: 'Roboto-MediumItalic.ttf'
-    }
-  };
-
-  const fetchImageAsDataUrl = async (imageUrl: string): Promise<string | null> => {
-    if (!imageUrl || typeof window === 'undefined') {
-      return null;
-    }
-
-    try {
-      const response = await fetch(imageUrl, { mode: 'cors' });
-      if (!response.ok) {
-        return null;
-      }
-
-      const blob = await response.blob();
-
-      return await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = () => reject(new Error('Failed to read image blob'));
-        reader.readAsDataURL(blob);
-      });
-    } catch (error) {
-      console.error('Failed to fetch image for PDF rendering:', error);
-      return null;
-    }
-  };
-
-  // Create content array for all tickets
+  const pdfMake = await loadPdfMake();
   const content: Content[] = [];
 
-  // Process each ticket (each ticket gets exactly one page)
   for (let i = 0; i < ticketsData.length; i++) {
     const ticketData = ticketsData[i];
-    
-    // Add a page break before each ticket except the first one
-    if (i > 0) {
-      content.push({ text: '', pageBreak: 'before' });
-    }
+    const assets = await loadTicketAssets(ticketData);
+    const scale = await findFitScale(pdfMake, ticketData, assets);
 
-    // Approximate content width for A6 (297pt width - 24pt margins)
-    const contentWidth = 273;
-
-    // Generate QR code as data URL
-    const QRCode = (await import("qrcode")).default;
-    const qrCodeDataUrl = await QRCode.toDataURL(ticketData.id, {
-      width: 300,
-      margin: 2,
-      color: {
-        dark: "#000000",
-        light: "#ffffff"
-      }
-    });
-
-    // Convert data URL to base64
-    const base64QR = qrCodeDataUrl.split(',')[1];
-
-    const organizerLogoDataUrl = ticketData.event.organizer_logo_url
-      ? await fetchImageAsDataUrl(ticketData.event.organizer_logo_url)
-      : null;
-
-    const sponsorLogosWithData: SponsorWithData[] = ticketData.event.sponsor_logos?.length
-      ? await Promise.all(
-        ticketData.event.sponsor_logos.map(async sponsor => ({
-          ...sponsor,
-          dataUrl: await fetchImageAsDataUrl(sponsor.url)
-        }))
-      )
-      : [];
-
-    // Prepare content array for this ticket
-    const ticketContent: Content[] = [];
-
-    // ========== HEADER SECTION ==========
-    // Beautiful header with organizer branding
-    const headerStack: Content[] = [];
-
-    // Organizer Logo and Name in header with enhanced styling
-    if (organizerLogoDataUrl) {
-      headerStack.push({
-        columns: [
-          {
-            width: 'auto',
-            image: organizerLogoDataUrl,
-            fit: [50, 40],
-            alignment: 'center' as const,
-            margin: [0, 0, 8, 0]
-          },
-          {
-            width: '*',
-            text: ticketData.event.organizer_name || 'TIPAC',
-            fontSize: 18,
-            bold: true,
-            color: '#8B0000',
-            margin: [0, 8, 0, 0]
-          }
-        ] as any[],
-        columnGap: 6,
-        margin: [0, 0, 0, 6]
-      });
-    } else {
-      headerStack.push({
-        text: ticketData.event.organizer_name || 'TIPAC',
-        fontSize: 20,
-        bold: true,
-        color: '#8B0000',
-        alignment: 'center' as const,
-        margin: [0, 0, 0, 8]
-      });
-    }
-
-    ticketContent.push({
-      stack: headerStack,
-      margin: [0, 0, 0, 4]
-    });
-
-    // Enhanced decorative divider with gradient effect
-    ticketContent.push({
-      canvas: [
-        {
-          type: 'line',
-          x1: 0,
-          y1: 0,
-          x2: contentWidth,
-          y2: 0,
-          lineWidth: 2,
-          lineColor: '#8B0000'
-        },
-        {
-          type: 'line',
-          x1: 0,
-          y1: 3,
-          x2: contentWidth,
-          y2: 3,
-          lineWidth: 1,
-          lineColor: '#FFD700'
-        }
-      ],
-      margin: [0, 0, 0, 8]
-    });
-
-    // Event title with enhanced styling
-    ticketContent.push(
-      {
-        canvas: [
-          {
-            type: 'rect',
-            x: 0,
-            y: 0,
-            w: contentWidth,
-            h: 32,
-            color: '#8B0000',
-            r: 6 // rounded corners
-          }
-        ]
-      },
-      {
-        text: ticketData.event.title.toUpperCase(),
-        fontSize: 14,
-        bold: true,
-        color: 'white',
-        alignment: 'center' as const,
-        margin: [0, -22, 0, 10]
-      }
-    );
-
-    // Event details with icons and better formatting
-    ticketContent.push({
-      table: {
-        widths: ['22%', '78%'],
-        body: [
-          [
-            { text: '📅 Date:', bold: true, fontSize: 9, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 1] },
-            {
-              text: new Date(ticketData.event.date).toLocaleDateString('en-US', {
-                weekday: 'long',
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric'
-              }), fontSize: 9, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 1]
-            }
-          ],
-          [
-            { text: '📍 Venue:', bold: true, fontSize: 9, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 1] },
-            { text: ticketData.event.location, fontSize: 9, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 1] }
-          ]
-        ]
-      },
-      margin: [0, 0, 0, 8]
-    });
-
-    // Ticket details header with enhanced background
-    ticketContent.push({
-      canvas: [
-        {
-          type: 'rect',
-          x: 0,
-          y: 0,
-          w: contentWidth,
-          h: 18,
-          color: '#F5F5F5',
-          r: 4
-        }
-      ]
-    });
-
-    ticketContent.push({
-      text: 'TICKET INFORMATION',
-      fontSize: 11,
-      bold: true,
-      color: '#8B0000',
-      alignment: 'center' as const,
-      margin: [0, -14, 0, 6]
-    });
-
-    // Ticket details in a clean table format
-    const ticketDetailsBody: any[] = [
-      [
-        { text: '🎫 Ticket ID:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-        { text: ticketData.id.substring(0, 12).toUpperCase(), fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-      ],
-      [
-        { text: '👤 Full Name:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-        { text: ticketData.buyer_name, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-      ],
-      [
-        { text: '📱 Phone Number:', bold: true, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#333333', margin: [0, 1, 0, 2] },
-        { text: ticketData.buyer_phone, fontSize: 8, border: [false, false, false, true], borderColor: ['', '', '', '#EEEEEE'], color: '#555555', margin: [0, 1, 0, 2] }
-      ],
-      [
-        { text: '💳 Purchase Channel:', bold: true, fontSize: 8, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 2] },
-        { text: ticketData.purchase_channel, fontSize: 8, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 2] }
-      ]
-    ];
-
-    // Add confirmation code if it exists
-    if (ticketData.confirmation_code) {
-      ticketDetailsBody.push([
-        { text: '✓ Confirmation Code:', bold: true, fontSize: 8, border: [false, false, false, false], color: '#333333', margin: [0, 1, 0, 2] },
-        { text: ticketData.confirmation_code, fontSize: 8, border: [false, false, false, false], color: '#555555', margin: [0, 1, 0, 2] }
-      ]);
-    }
-
-    ticketContent.push({
-      table: {
-        widths: ['35%', '65%'],
-        body: ticketDetailsBody
-      },
-      margin: [0, 0, 0, 6]
-    });
-
-    // QR Code section with enhanced label
-    ticketContent.push({
-      text: 'SCAN TO VERIFY TICKET',
-      fontSize: 8,
-      bold: true,
-      color: '#666666',
-      alignment: 'center' as const,
-      margin: [0, 4, 0, 4]
-    });
-
-    ticketContent.push({
-      image: `data:image/png;base64,${base64QR}`,
-      width: 90,
-      height: 90,
-      alignment: 'center' as const,
-      margin: [0, 0, 0, 2]
-    });
-
-    ticketContent.push({
-      text: ticketData.id.substring(0, 12).toUpperCase(),
-      fontSize: 7,
-      color: '#999999',
-      alignment: 'center' as const,
-      margin: [0, 0, 0, 6]
-    });
-
-    // ========== FOOTER SECTION ==========
-    // Enhanced decorative divider before footer
-    ticketContent.push({
-      canvas: [
-        {
-          type: 'line',
-          x1: 0,
-          y1: 0,
-          x2: contentWidth,
-          y2: 0,
-          lineWidth: 1,
-          lineColor: '#8B0000'
-        },
-        {
-          type: 'line',
-          x1: 0,
-          y1: 3,
-          x2: contentWidth,
-          y2: 3,
-          lineWidth: 0.5,
-          lineColor: '#CCCCCC',
-          dash: { length: 4 }
-        }
-      ],
-      margin: [0, 2, 0, 6]
-    });
-
-    // Sponsor logos section with names
-    if (sponsorLogosWithData.length > 0) {
-      const sponsorSection: Content[] = [];
-
-      // "Proudly Sponsored By" header
-      sponsorSection.push({
-        text: 'PROUDLY SPONSORED BY',
-        fontSize: 9,
-        bold: true,
-        color: '#8B0000',
-        alignment: 'center' as const,
-        margin: [0, 0, 0, 4]
-      });
-
-      // Add sponsor logos with names in a more compact grid layout
-      const sponsorItems: ColumnDefinition[] = [];
-
-      for (const sponsor of sponsorLogosWithData) {
-        const stackItems: Content[] = [];
-
-        if (sponsor.dataUrl) {
-          stackItems.push({
-            image: sponsor.dataUrl,
-            fit: [40, 25],
-            alignment: 'center' as const,
-            margin: [0, 0, 0, 2]
-          });
-        }
-
-        stackItems.push({
-          text: sponsor.name,
-          fontSize: 5,
-          alignment: 'center' as const,
-          color: '#555555',
-          margin: [0, 2, 0, 0]
-        });
-
-        sponsorItems.push({
-          stack: stackItems,
-          width: '*',
-          margin: [2, 0, 2, 4]
-        });
-      }
-
-      // Arrange sponsors in rows of 3 (more balanced layout)
-      const rows: ContentColumns[] = [];
-      for (let i = 0; i < sponsorItems.length; i += 3) {
-        const rowItems = sponsorItems.slice(i, i + 3);
-        rows.push({
-          columns: rowItems,
-          alignment: 'center' as const,
-          columnGap: 4,
-          margin: [0, 0, 0, 2]
-        });
-      }
-
-      sponsorSection.push(...rows);
-
-      ticketContent.push({
-        stack: sponsorSection,
-        margin: [0, 0, 0, 6]
-      });
-    }
-
-    // Final footer with enhanced thank you message
-    ticketContent.push(
-      {
-        canvas: [
-          {
-            type: 'rect',
-            x: 0,
-            y: 0,
-            w: contentWidth,
-            h: 24,
-            color: '#8B0000',
-            r: 4
-          }
-        ]
-      },
-      {
-        stack: [
-          {
-            text: 'THANK YOU FOR YOUR PURCHASE!',
-            fontSize: 9,
-            bold: true,
-            color: 'white',
-            alignment: 'center' as const,
-            margin: [0, 2, 0, 2]
-          },
-          {
-            text: 'Please present this ticket at the entrance',
-            fontSize: 7,
-            color: '#FFD700',
-            alignment: 'center' as const,
-            margin: [0, 0, 0, 0]
-          }
-        ],
-        margin: [0, -18, 0, 0]
-      }
-    );
-
-    // Add this ticket's content to the main content array
+    const ticketContent = buildTicketContent(ticketData, assets, scale);
     content.push({
       stack: ticketContent,
-      unbreakable: true
-    });
+      ...(i > 0 ? { pageBreak: 'before' as const } : {})
+    } as Content);
   }
 
-  // Define the PDF document
-  const docDefinition: TDocumentDefinitions = {
-    pageSize: TICKET_PAGE_SIZE,
-    pageMargins: [12, 12, 12, 12] as [number, number, number, number],
-    content,
-    defaultStyle: {
-      font: 'Roboto'
-    }
-  };
-
-  // Create the PDF, passing the fonts definition
-  const pdfDoc = pdfMake.createPdf(docDefinition, undefined, fonts);
-
-  return new Promise<Blob>((resolve) => {
-    pdfDoc.getBlob((blob: Blob) => {
-      resolve(blob);
-    });
-  });
+  return renderBlob(pdfMake, buildDocDefinition(content, 'A6'));
 }
