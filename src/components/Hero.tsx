@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { AppImage as Image } from "@/components/AppImage";
-import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Images, Ticket } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/supabaseClient";
@@ -17,6 +17,13 @@ interface GalleryImage {
 const SLIDE_DURATION_MS = 7000;
 const HERO_IMAGE_LIMIT = 8;
 const SWIPE_THRESHOLD_PX = 48;
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+const PROGRAMS = [
+  { label: "Musical Theatre", href: "/programs/musical-theatre" },
+  { label: "Theatre Workshops", href: "/programs/theatre-workshops" },
+  { label: "Cultural Storytelling", href: "/programs/cultural-storytelling" },
+];
 
 function preloadImage(url: string) {
   const img = new window.Image();
@@ -24,14 +31,13 @@ function preloadImage(url: string) {
 }
 
 export function Hero() {
+  const reduceMotion = useReducedMotion();
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [galleryImages, setGalleryImages] = useState<GalleryImage[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [isUserInteracting, setIsUserInteracting] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
-  const [slideProgress, setSlideProgress] = useState(0);
-  const touchStartX = useRef<number | null>(null);
-  const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -51,7 +57,7 @@ export function Hero() {
             (data ?? []).map((img) => ({
               id: img.id,
               url: img.url,
-              alt: "TIPAC performance and theatre program",
+              alt: "TIPAC children performing on stage",
             })),
           );
           setIsLoadingInitial(false);
@@ -87,115 +93,129 @@ export function Hero() {
     }
   }, []);
 
-  const displayImages = galleryImages;
+  const count = galleryImages.length;
+
+  // Warm the cache for the first slides, then neighbours of the active one.
+  useEffect(() => {
+    galleryImages.slice(0, 3).forEach((img) => preloadImage(img.url));
+  }, [galleryImages]);
 
   useEffect(() => {
-    if (displayImages.length === 0) return;
-    displayImages.slice(0, 3).forEach((img) => preloadImage(img.url));
-  }, [displayImages]);
-
-  useEffect(() => {
-    if (displayImages.length <= 1) return;
-    const next = (currentImageIndex + 1) % displayImages.length;
-    const prev = (currentImageIndex - 1 + displayImages.length) % displayImages.length;
-    preloadImage(displayImages[next].url);
-    preloadImage(displayImages[prev].url);
-  }, [currentImageIndex, displayImages]);
+    if (count <= 1) return;
+    preloadImage(galleryImages[(currentImageIndex + 1) % count].url);
+    preloadImage(galleryImages[(currentImageIndex - 1 + count) % count].url);
+  }, [currentImageIndex, galleryImages, count]);
 
   useEffect(() => {
     setCurrentImageIndex(0);
-    setSlideProgress(0);
-  }, [galleryImages.length]);
-
-  useEffect(() => {
-    return () => {
-      if (resumeTimer.current) clearTimeout(resumeTimer.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (displayImages.length <= 1 || isUserInteracting) return;
-
-    const interval = setInterval(() => {
-      setCurrentImageIndex((prev) => (prev + 1) % displayImages.length);
-      setSlideProgress(0);
-    }, SLIDE_DURATION_MS);
-
-    return () => clearInterval(interval);
-  }, [displayImages.length, isUserInteracting, currentImageIndex]);
-
-  useEffect(() => {
-    if (displayImages.length <= 1 || isUserInteracting) return;
-
-    const start = Date.now();
-    const tick = setInterval(() => {
-      setSlideProgress(Math.min((Date.now() - start) / SLIDE_DURATION_MS, 1));
-    }, 50);
-
-    return () => clearInterval(tick);
-  }, [currentImageIndex, displayImages.length, isUserInteracting]);
-
-  const pauseAutoplayBriefly = useCallback(() => {
-    setIsUserInteracting(true);
-    setSlideProgress(0);
-    if (resumeTimer.current) clearTimeout(resumeTimer.current);
-    resumeTimer.current = setTimeout(() => setIsUserInteracting(false), 8000);
-  }, []);
+  }, [count]);
 
   const goToPrevious = useCallback(() => {
-    pauseAutoplayBriefly();
-    setCurrentImageIndex((prev) =>
-      prev === 0 ? displayImages.length - 1 : prev - 1,
-    );
-  }, [displayImages.length, pauseAutoplayBriefly]);
+    if (count <= 1) return;
+    setCurrentImageIndex((prev) => (prev === 0 ? count - 1 : prev - 1));
+  }, [count]);
 
   const goToNext = useCallback(() => {
-    pauseAutoplayBriefly();
-    setCurrentImageIndex((prev) => (prev + 1) % displayImages.length);
-  }, [displayImages.length, pauseAutoplayBriefly]);
-
-  const goToSlide = (index: number) => {
-    pauseAutoplayBriefly();
-    setCurrentImageIndex(index);
-  };
+    if (count <= 1) return;
+    setCurrentImageIndex((prev) => (prev + 1) % count);
+  }, [count]);
 
   const onTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0]?.clientX ?? null;
+    const t = e.touches[0];
+    touchStart.current = t ? { x: t.clientX, y: t.clientY } : null;
+    setIsPaused(true);
   };
 
   const onTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX.current == null || displayImages.length <= 1) return;
-    const delta = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
-    touchStartX.current = null;
-    if (Math.abs(delta) < SWIPE_THRESHOLD_PX) return;
-    if (delta > 0) goToPrevious();
+    setIsPaused(false);
+    const start = touchStart.current;
+    touchStart.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t || count <= 1) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    // Ignore vertical scrolls and tiny movements
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx > 0) goToPrevious();
     else goToNext();
   };
 
   const scrollToEvents = () => {
-    document.getElementById("upcoming-events")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("upcoming-events")?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
   };
 
-  const currentImage = displayImages[currentImageIndex];
+  const currentImage = galleryImages[currentImageIndex];
+  const autoplay = count > 1 && !reduceMotion;
+
+  const fadeUp = (delay: number) => ({
+    initial: reduceMotion ? false : { opacity: 0, y: 16 },
+    animate: { opacity: 1, y: 0 },
+    transition: { duration: 0.7, delay, ease: EASE },
+  });
+
+  const indicators =
+    count > 1 ? (
+        <div className="flex max-w-xs items-center gap-1.5">
+          {galleryImages.map((img, index) => {
+            const active = index === currentImageIndex;
+            const past = index < currentImageIndex;
+            return (
+              <button
+                key={img.id}
+                type="button"
+                onClick={() => setCurrentImageIndex(index)}
+                // Tall transparent hit area, thin visible bar
+                className="group flex h-8 flex-1 items-center focus-visible:outline-none"
+                aria-label={`Show photo ${index + 1} of ${count}`}
+                aria-current={active ? "true" : undefined}
+              >
+                <span className="relative block h-[3px] w-full overflow-hidden rounded-full bg-white/25 transition-all group-hover:h-1 group-focus-visible:ring-2 group-focus-visible:ring-white/60">
+                  <span
+                    key={active ? `active-${currentImageIndex}` : "idle"}
+                    className={`absolute inset-0 origin-left rounded-full bg-white ${
+                      active || past ? "" : "scale-x-0"
+                    } ${active && autoplay ? "hero-progress-bar" : ""}`}
+                    style={
+                      active && autoplay
+                        ? {
+                            animationDuration: `${SLIDE_DURATION_MS}ms`,
+                            animationPlayState: isPaused ? "paused" : "running",
+                          }
+                        : undefined
+                    }
+                    onAnimationEnd={active && autoplay ? goToNext : undefined}
+                  />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+    ) : null;
 
   return (
     <section
-      className="relative isolate min-h-[calc(100dvh-4.25rem)] overflow-hidden bg-slate-950 text-white"
+      className="relative isolate flex flex-col overflow-hidden bg-slate-950 text-white md:min-h-[min(46rem,calc(100svh-5rem))] lg:min-h-[calc(100svh-5rem)]"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => setIsPaused(false)}
+      onPointerEnter={(e) => e.pointerType === "mouse" && setIsPaused(true)}
+      onPointerLeave={(e) => e.pointerType === "mouse" && setIsPaused(false)}
+      aria-roledescription="carousel"
       aria-label="TIPAC hero"
     >
-      {/* Full-bleed imagery */}
-      <div className="absolute inset-0">
+      {/* Imagery: its own banner on mobile, full-bleed background from md up */}
+      <div className="relative h-[42svh] max-h-[26rem] min-h-[16rem] w-full shrink-0 overflow-hidden md:absolute md:inset-0 md:-z-10 md:h-auto md:max-h-none md:min-h-0">
         {isLoadingInitial && (
           <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-slate-900 via-slate-950 to-rose-950/40" />
         )}
 
         {!isLoadingInitial && !currentImage && (
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(127,29,29,0.35),transparent_50%),radial-gradient(ellipse_at_80%_80%,rgba(88,28,135,0.3),transparent_45%),linear-gradient(160deg,#0b0b12,#1a0a14_55%,#0b0b12)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(127,29,29,0.45),transparent_55%),radial-gradient(ellipse_at_80%_80%,rgba(88,28,135,0.4),transparent_50%),linear-gradient(160deg,#0b0b12,#1a0a14_55%,#0b0b12)]" />
         )}
 
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="popLayout">
           {currentImage && (
             <motion.div
               key={currentImage.id}
@@ -203,13 +223,13 @@ export function Hero() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: reduceMotion ? 0 : 0.9, ease: EASE }}
             >
               <motion.div
-                className="absolute inset-0"
-                initial={{ scale: 1.06 }}
+                className="absolute inset-0 will-change-transform"
+                initial={{ scale: reduceMotion ? 1 : 1.07 }}
                 animate={{ scale: 1 }}
-                transition={{ duration: SLIDE_DURATION_MS / 1000, ease: "linear" }}
+                transition={{ duration: SLIDE_DURATION_MS / 1000 + 1, ease: "linear" }}
               >
                 <Image
                   src={currentImage.url}
@@ -219,119 +239,159 @@ export function Hero() {
                   fetchPriority={currentImageIndex === 0 ? "high" : "auto"}
                   className="object-cover object-center"
                   sizes="100vw"
-                  quality={80}
+                  quality={75}
                 />
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Readable overlay — stronger on small screens */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/45 to-black/80 sm:from-black/65 sm:via-black/35 sm:to-black/75" />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-transparent sm:from-black/40" />
+        {/* Mobile: photo stays clean, just a short fade into the content panel below */}
+        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950 to-transparent md:hidden" />
+        {/* md+: readability scrims for text laid over the photo */}
+        <div className="absolute inset-0 hidden bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-slate-950/20 md:block" />
+        <div className="absolute inset-0 hidden bg-gradient-to-r from-slate-950/70 via-slate-950/20 to-transparent md:block" />
+        <div className="absolute inset-0 hidden bg-[radial-gradient(80%_50%_at_20%_100%,rgba(190,24,93,0.22),transparent_70%)] md:block" />
+
+        {/* Mobile slide indicators sit on the photo */}
+        {indicators && (
+          <div className="absolute inset-x-5 bottom-1 z-10 sm:inset-x-8 md:hidden" aria-live="off">
+            {indicators}
+          </div>
+        )}
       </div>
 
-      <div className="relative z-10 flex min-h-[calc(100dvh-4.25rem)] flex-col">
-        <div className="container mx-auto flex flex-1 flex-col justify-end px-5 pb-8 pt-16 sm:justify-center sm:px-6 sm:pb-16 sm:pt-20 lg:pb-20">
-          <div className="max-w-2xl">
-            <motion.h1
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-              className="text-[clamp(3.25rem,14vw,5.5rem)] font-extrabold leading-[0.9] tracking-tight hero-letter-shadow"
-            >
-              TIPAC
-            </motion.h1>
+      {/* Copy: solid panel under the photo on mobile, overlaid from md up */}
+      <div className="container mx-auto flex flex-1 flex-col px-5 pb-10 pt-5 sm:px-8 sm:pb-12 md:justify-center md:pb-10 md:pt-16 lg:px-16">
+        <div className="flex max-w-2xl flex-col items-start">
+          <motion.div
+            {...fadeUp(0)}
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[0.6875rem] font-medium uppercase leading-tight tracking-[0.12em] text-white/90 backdrop-blur-md sm:text-xs"
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400/70 motion-reduce:hidden" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-400" />
+            </span>
+            <span className="truncate">Theatre Initiative · Uganda</span>
+          </motion.div>
 
-            <motion.p
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-3 text-[clamp(1.25rem,5vw,2rem)] font-light tracking-wide text-white/95 hero-letter-shadow sm:mt-4"
-            >
-              Learn. <span className="font-medium text-rose-200">Perform.</span> Shine.
-            </motion.p>
+          <motion.h1
+            {...fadeUp(0.08)}
+            className="mt-4 text-[clamp(2.75rem,12.5vw,5.5rem)] font-extrabold leading-[0.98] tracking-tight hero-letter-shadow sm:mt-5"
+          >
+            <span className="sr-only">TIPAC: </span>
+            Learn.
+            <br />
+            <span className="bg-gradient-to-r from-rose-300 via-fuchsia-300 to-purple-300 bg-clip-text text-transparent [text-shadow:none]">
+              Perform.
+            </span>
+            <br />
+            Shine.
+          </motion.h1>
 
-            <motion.p
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-4 max-w-md text-[0.95rem] leading-relaxed text-white/75 sm:mt-5 sm:text-base sm:text-white/80"
-            >
-              Theatre education that grows young performers across Uganda.
-            </motion.p>
+          <motion.p
+            {...fadeUp(0.16)}
+            className="mt-4 max-w-md text-base leading-relaxed text-white/80 sm:mt-5 sm:text-lg"
+          >
+            Theatre education that grows confident young performers across the Pearl of Africa.
+          </motion.p>
 
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-7 flex w-full flex-col gap-3 sm:mt-8 sm:w-auto sm:flex-row sm:items-center"
+          <motion.div
+            {...fadeUp(0.24)}
+            // Mobile/tablet: CTAs come first, right under the photo and above the text.
+            // md+: normal order, below the copy.
+            className="order-first mb-5 grid w-full grid-cols-[1.4fr_1fr] gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-3 md:order-none md:mb-0 md:mt-8"
+          >
+            <Button
+              asChild
+              size="lg"
+              className="tipac-gradient h-14 w-full touch-manipulation whitespace-nowrap rounded-xl px-4 text-base font-semibold shadow-lg shadow-rose-950/40 [-webkit-tap-highlight-color:transparent] transition-transform active:scale-[0.97] sm:h-[3.25rem] sm:w-auto sm:px-7"
             >
-              <Button
-                asChild
-                size="lg"
-                className="tipac-gradient h-12 w-full rounded-xl text-base font-semibold shadow-lg shadow-black/30 sm:w-auto sm:min-w-[9.5rem]"
-              >
-                <Link href="/tickets">Buy Ticket</Link>
-              </Button>
-              <Button
-                asChild
-                size="lg"
-                variant="outline"
-                className="h-12 w-full rounded-xl border-white/25 bg-white/5 text-base font-medium text-white backdrop-blur-sm hover:bg-white/12 hover:text-white sm:w-auto sm:min-w-[9.5rem]"
-              >
-                <Link href="/gallery">Gallery</Link>
-              </Button>
-            </motion.div>
-          </div>
+              <Link href="/tickets">
+                <Ticket className="!size-5 shrink-0" aria-hidden />
+                Buy Tickets
+              </Link>
+            </Button>
+            <Button
+              asChild
+              size="lg"
+              variant="outline"
+              className="h-14 w-full touch-manipulation whitespace-nowrap rounded-xl border-white/25 bg-white/10 px-3 text-base font-medium text-white backdrop-blur-md [-webkit-tap-highlight-color:transparent] transition-transform hover:bg-white/20 hover:text-white active:scale-[0.97] active:bg-white/25 sm:h-[3.25rem] sm:w-auto sm:px-7"
+            >
+              <Link href="/gallery" aria-label="View gallery">
+                <Images className="!size-5 shrink-0 max-[360px]:hidden" aria-hidden />
+                <span className="sm:hidden">Gallery</span>
+                <span className="hidden sm:inline">View Gallery</span>
+              </Link>
+            </Button>
+          </motion.div>
+
+          <motion.nav
+            {...fadeUp(0.32)}
+            aria-label="Our programs"
+            className="mt-6 w-full border-t border-white/10 pt-4 sm:mt-8"
+          >
+            <p className="mb-2.5 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-white/50">
+              Our programs
+            </p>
+            <ul className="flex flex-wrap gap-2">
+              {PROGRAMS.map((program) => (
+                <li key={program.href}>
+                  <Link
+                    href={program.href}
+                    className="group inline-flex min-h-9 items-center gap-1 rounded-full border border-white/15 bg-white/5 px-3.5 text-[0.8125rem] font-medium text-white/85 transition-colors hover:border-white/30 hover:bg-white/15 hover:text-white active:bg-white/20"
+                  >
+                    {program.label}
+                    <ArrowRight
+                      className="h-3.5 w-3.5 -translate-x-0.5 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100 max-sm:hidden"
+                      aria-hidden
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </motion.nav>
         </div>
+      </div>
 
-        {/* Bottom chrome: progress + scroll */}
-        <div className="container relative z-10 mx-auto flex items-end justify-between gap-4 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
-          <div className="min-w-0 flex-1">
-            {displayImages.length > 1 && (
-              <div className="flex max-w-xs items-center gap-1.5 sm:gap-2">
-                {displayImages.map((img, index) => {
-                  const active = index === currentImageIndex;
-                  return (
-                    <button
-                      key={img.id}
-                      type="button"
-                      onClick={() => goToSlide(index)}
-                      className="group relative h-1 flex-1 overflow-hidden rounded-full bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                      aria-label={`Slide ${index + 1}`}
-                      aria-current={active ? "true" : undefined}
-                    >
-                      <span
-                        className={`absolute inset-y-0 left-0 rounded-full bg-white transition-[width] duration-100 ease-linear ${
-                          active ? "" : "w-0 group-hover:w-full group-hover:bg-white/50"
-                        }`}
-                        style={
-                          active
-                            ? {
-                                width: isUserInteracting
-                                  ? "100%"
-                                  : `${Math.max(slideProgress * 100, 4)}%`,
-                              }
-                            : undefined
-                        }
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
+      {/* Bottom chrome: slide progress, counter, arrows, scroll cue */}
+      <div className="container relative z-10 mx-auto hidden items-center justify-between gap-4 px-5 pb-5 sm:px-8 md:flex lg:px-16">
+        <div className="hidden min-w-0 flex-1 md:block" aria-live="off">
+          {indicators}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {count > 1 && (
+            <>
+              <span className="mr-2 hidden text-xs tabular-nums text-white/60 sm:inline" aria-hidden>
+                {String(currentImageIndex + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}
+              </span>
+              <button
+                type="button"
+                onClick={goToPrevious}
+                className="hidden h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 backdrop-blur-sm transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 md:inline-flex"
+                aria-label="Previous photo"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={goToNext}
+                className="mr-2 hidden h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 backdrop-blur-sm transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 md:inline-flex"
+                aria-label="Next photo"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={scrollToEvents}
-            className="inline-flex shrink-0 items-center gap-1.5 text-xs text-white/45 transition-colors hover:text-white/80 sm:text-sm"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-white/70 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-sm"
             aria-label="Scroll to upcoming events"
           >
-            <span className="hidden sm:inline">Events</span>
+            <span>Events</span>
             <motion.span
-              animate={{ y: [0, 3, 0] }}
+              animate={reduceMotion ? undefined : { y: [0, 3, 0] }}
               transition={{ duration: 1.8, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
             >
               <ChevronDown className="h-4 w-4" />
@@ -341,7 +401,10 @@ export function Hero() {
       </div>
 
       {error && (
-        <div className="absolute left-1/2 top-6 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1.5 text-xs text-white/70 backdrop-blur-md">
+        <div
+          role="status"
+          className="absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1.5 text-xs text-white/70 backdrop-blur-md"
+        >
           {error}
         </div>
       )}

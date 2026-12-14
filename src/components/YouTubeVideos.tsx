@@ -116,13 +116,13 @@ export function YouTubeVideos() {
   // Error state (enhanced with auto-retry info)
   if (error) {
     return (
-      <section className="py-24 bg-slate-950 border-t border-slate-800 relative overflow-hidden">
+      <section className="py-14 sm:py-20 md:py-24 bg-slate-950 border-t border-slate-800 relative overflow-hidden">
         {/* Cinematic subtle glow */}
         <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent"></div>
         <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[800px] h-[400px] opacity-20 bg-primary/20 blur-[120px] rounded-full pointer-events-none"></div>
 
         <div className="container mx-auto px-4 relative z-10">
-          <div className="text-center mb-16">
+          <div className="text-center mb-10 md:mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-white mb-6 tracking-tight">Watch TIPAC</h2>
             <p className="text-slate-400 max-w-2xl mx-auto text-lg">Check out our latest performances and behind-the-scenes content.</p>
           </div>
@@ -143,13 +143,13 @@ export function YouTubeVideos() {
   // Example: <script type="application/ld+json">{JSON.stringify({ "@context": "https://schema.org", "@type": "ItemList", itemListElement: videos.map((v, i) => ({ "@type": "VideoObject", position: i+1, name: v.title, thumbnailUrl: v.thumbnail, uploadDate: v.publishedAt })) })}</script>
 
   return (
-    <section className="py-24 bg-slate-950 border-t border-slate-800 relative overflow-hidden">
+    <section className="py-14 sm:py-20 md:py-24 bg-slate-950 border-t border-slate-800 relative overflow-hidden">
       {/* Cinematic styling elements */}
       <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent"></div>
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[1000px] h-[500px] opacity-10 bg-primary/20 blur-[150px] rounded-full pointer-events-none"></div>
 
       <div className="container mx-auto px-4 relative z-10">
-        <div className="text-center mb-16">
+        <div className="text-center mb-10 md:mb-16">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-sm font-semibold mb-6">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-red-500">
               <path fillRule="evenodd" d="M1.5 4.5a3 3 0 013-3h1.372c.86 0 1.61.586 1.819 1.42l1.105 4.423a1.875 1.875 0 01-.694 1.955l-1.293.97c-.135.101-.164.249-.126.352a11.285 11.285 0 006.697 6.697c.103.038.25.009.352-.126l.97-1.293a1.875 1.875 0 011.955-.694l4.423 1.105c.834.209 1.42.959 1.42 1.82V19.5a3 3 0 01-3 3h-2.25C8.552 22.5 1.5 15.448 1.5 6.75V4.5z" clipRule="evenodd" />
@@ -157,8 +157,8 @@ export function YouTubeVideos() {
             </svg>
             Video Archive
           </div>
-          <h2 className="text-4xl md:text-5xl font-extrabold text-white mb-6 tracking-tight">Watch TIPAC</h2>
-          <p className="text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-white mb-4 md:mb-6 tracking-tight">Watch TIPAC</h2>
+          <p className="text-base sm:text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
             Check out our latest performances and behind-the-scenes content directly from our YouTube channel.
           </p>
         </div>
@@ -194,7 +194,7 @@ export function YouTubeVideos() {
             </Link>
           </div>
         ) : (
-          <div className={`grid gap-8 max-w-5xl mx-auto ${videos.length === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
+          <div className={`grid gap-6 md:gap-8 max-w-5xl mx-auto ${videos.length === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
             }`}>
             {videos.map((video) => {
               // Parse duration (assumes ISO 8601, e.g., PT4M30S -> "4:30")
@@ -234,7 +234,7 @@ export function YouTubeVideos() {
                   onKeyDown={(e) => e.key === 'Enter' && window.open(`https://www.youtube.com/watch?v=${video.id}`, '_blank')}
                   aria-label={`Watch ${video.title} on YouTube`}
                 >
-                  <div className={`relative overflow-hidden shrink-0 ${videos.length === 1 ? 'lg:h-96' : 'h-60'
+                  <div className={`relative overflow-hidden shrink-0 ${videos.length === 1 ? 'h-52 sm:h-60 lg:h-96' : 'h-52 sm:h-60'
                     }`}>
                     {/* Next.js Image for lazy loading/optimization */}
                     <Image
@@ -264,7 +264,7 @@ export function YouTubeVideos() {
                     )}
                   </div>
 
-                  <div className={`p-8 flex flex-col flex-grow ${videos.length === 1 ? 'lg:p-10' : ''
+                  <div className={`p-5 sm:p-8 flex flex-col flex-grow ${videos.length === 1 ? 'lg:p-10' : ''
                     }`}>
                     <h3 className={`font-bold text-white group-hover:text-primary transition-colors leading-tight mb-3 line-clamp-2 ${videos.length === 1 ? 'text-2xl lg:text-3xl' : 'text-xl'
                       }`}>
@@ -286,7 +286,7 @@ export function YouTubeVideos() {
           </div>
         )}
 
-        <div className="text-center mt-16">
+        <div className="text-center mt-10 md:mt-16">
           <Link href="https://www.youtube.com/@TIPAC-UG" target="_blank" rel="noopener noreferrer">
             <Button className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white px-8 py-6 text-base font-semibold rounded-xl shadow-lg transition-all h-auto group">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5 mr-3 text-red-500 group-hover:scale-110 transition-transform">

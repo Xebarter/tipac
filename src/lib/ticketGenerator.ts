@@ -22,6 +22,21 @@ type SponsorWithData = NonNullable<TicketData['event']['sponsor_logos']>[number]
 
 type ColumnDefinition = NonNullable<ContentColumns['columns']>[number];
 
+/**
+ * Pre-loads the heavy PDF libraries (pdfmake, fonts, qrcode) in the background
+ * so ticket generation is near-instant once a payment is confirmed.
+ */
+export function warmUpTicketGenerator(): void {
+  if (typeof window === "undefined") return;
+  void Promise.all([
+    import("pdfmake/build/pdfmake"),
+    import("pdfmake/build/vfs_fonts"),
+    import("qrcode"),
+  ]).catch(() => {
+    /* best-effort warm-up only */
+  });
+}
+
 export async function generateTicketPDF(ticketData: TicketData): Promise<Blob> {
   // Dynamically import pdfMake only in browser environment
   const pdfMakeModule = await import("pdfmake/build/pdfmake");

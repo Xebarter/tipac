@@ -9,7 +9,8 @@ import { supabase } from "@/lib/supabaseClient";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { splitFullName } from "@/lib/utils";
-import { generateTicketPDF } from "@/lib/ticketGenerator";
+import { generateTicketPDF, warmUpTicketGenerator } from "@/lib/ticketGenerator";
+import PaymentProgress, { type PaymentStage } from "@/components/PaymentProgress";
 
 interface Event {
   id: string;
@@ -58,6 +59,7 @@ export default function EventTicketsPage() {
   const [isClient, setIsClient] = useState(false);
   const [mmPhase, setMmPhase] = useState<"idle" | "awaiting_pin" | "confirmed">("idle");
   const [pendingTicketId, setPendingTicketId] = useState<string | null>(null);
+  const [mmStage, setMmStage] = useState<PaymentStage>("waiting");
   const [confirmedTicket, setConfirmedTicket] = useState<any>(null);
   const [downloading, setDownloading] = useState(false);
 
@@ -147,7 +149,8 @@ export default function EventTicketsPage() {
 
     let cancelled = false;
     let attempts = 0;
-    const maxAttempts = 40; // ~2 minutes at 3s
+    const maxAttempts = 100; // ~2.5 minutes at 1.5s
+    warmUpTicketGenerator();
 
     const poll = async () => {
       while (!cancelled && attempts < maxAttempts) {
@@ -158,13 +161,17 @@ export default function EventTicketsPage() {
           );
           const data = await res.json().catch(() => null);
           if (!res.ok || !data) {
-            await new Promise((r) => setTimeout(r, 3000));
+            await new Promise((r) => setTimeout(r, 1500));
             continue;
           }
 
           if (data.status === "confirmed") {
+            if (!cancelled) setMmStage("preparing");
             const ticket = await fetchConfirmedTicket(pendingTicketId);
             if (!cancelled) {
+              setMmStage("done");
+              await new Promise((r) => setTimeout(r, 500));
+              if (cancelled) return;
               setMmPhase("confirmed");
               setConfirmedTicket(ticket);
               setSuccess(
@@ -190,7 +197,7 @@ export default function EventTicketsPage() {
         } catch (err) {
           console.error("MM poll error", err);
         }
-        await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 1500));
       }
 
       if (!cancelled) {
@@ -280,6 +287,7 @@ export default function EventTicketsPage() {
         }
 
         setPendingTicketId(data.ticketId);
+        setMmStage("waiting");
         setMmPhase("awaiting_pin");
         // Poll effect clears loading when paid/failed
         return;
@@ -487,17 +495,24 @@ export default function EventTicketsPage() {
             )}
 
             {mmPhase === "awaiting_pin" && (
-              <div className="bg-blue-900/40 border border-blue-600/50 rounded-lg p-5 mb-4 text-center">
-                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-400 mx-auto mb-4" />
-                <p className="text-white font-semibold mb-1">Approve on your phone</p>
-                <p className="text-gray-300 text-sm">
-                  A Mobile Money prompt was sent to <span className="text-white">{formData.phone}</span>.
-                  Enter your PIN to finish — this page updates automatically.
-                </p>
+              <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-5 mb-4 text-center">
+                <PaymentProgress
+                  stage={mmStage}
+                  subtitle={
+                    mmStage === "waiting" ? (
+                      <>
+                        A prompt was sent to <span className="text-white">{formData.phone}</span>.
+                        Enter your PIN to finish. This page updates automatically.
+                      </>
+                    ) : undefined
+                  }
+                />
                 <Button
                   type="button"
                   variant="outline"
-                  className="mt-4 border-gray-600 text-gray-200"
+                  className={`mt-6 h-12 w-full rounded-xl border-gray-600 text-gray-200 ${
+                    mmStage === "waiting" || mmStage === "verifying" ? "" : "hidden"
+                  }`}
                   onClick={() => {
                     setMmPhase("idle");
                     setPendingTicketId(null);

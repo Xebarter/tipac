@@ -23,12 +23,12 @@ export function Features() {
   ];
 
   return (
-    <section className="w-full py-16 bg-muted/30">
+    <section className="w-full py-14 sm:py-16 bg-muted/30">
       <div className="container">
-        <h2 className="text-3xl font-bold text-center mb-12">What We Do</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-center mb-8 sm:mb-12">What We Do</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-8">
           {features.map((feature) => (
-            <div key={feature.title} className="bg-background rounded-lg border border-border p-6 shadow-sm">
+            <div key={feature.title} className="bg-background rounded-lg border border-border p-5 sm:p-6 shadow-sm">
               <div className="text-4xl mb-4">{feature.icon}</div>
               <h3 className="text-xl font-bold mb-2">{feature.title}</h3>
               <p className="text-muted-foreground">{feature.description}</p>

@@ -240,15 +240,13 @@ export function Navbar() {
 
   return (
     <nav className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/80">
-      <div className="container relative flex items-center justify-between py-4">
-        <div className="flex items-center gap-4">
-          <Image src="/logo.svg" alt="TIPAC Logo" width={40} height={40} className="min-w-[40px]" />
-          <Link href="/" className="flex items-center" onClick={closeMobileMenu}>
-            <h1 className="bg-gradient-to-r from-red-500 to-purple-500 bg-clip-text text-2xl font-bold text-transparent">
-              TIPAC
-            </h1>
-          </Link>
-        </div>
+      <div className="container relative flex items-center justify-between py-3 md:py-4">
+        <Link href="/" className="flex items-center gap-3 md:gap-4" onClick={closeMobileMenu} aria-label="TIPAC home">
+          <Image src="/logo.svg" alt="" width={40} height={40} priority className="h-9 w-9 min-w-[36px] md:h-10 md:w-10" />
+          <span className="bg-gradient-to-r from-red-500 to-purple-500 bg-clip-text text-xl font-bold text-transparent md:text-2xl">
+            TIPAC
+          </span>
+        </Link>
 
         <div className="md:hidden">
           <button

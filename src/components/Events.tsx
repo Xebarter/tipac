@@ -79,12 +79,12 @@ export function Events() {
   }
 
   return (
-    <section id="upcoming-events" className="py-24 bg-slate-50 relative overflow-hidden border-t border-slate-200">
+    <section id="upcoming-events" className="py-14 sm:py-20 md:py-24 bg-slate-50 relative overflow-hidden border-t border-slate-200">
       {/* Subtle grid background for modern technical feel */}
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none"></div>
 
       <div className="container mx-auto px-4 relative z-10">
-        <div className="text-center mb-16">
+        <div className="text-center mb-10 md:mb-16">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-800 text-sm font-semibold shadow-sm mb-6">
             <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary/60 opacity-75"></span>
@@ -92,10 +92,10 @@ export function Events() {
             </span>
             Schedule & Tickets
           </div>
-          <h2 className="text-4xl md:text-5xl font-extrabold text-slate-900 mb-6 tracking-tight">
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 mb-4 md:mb-6 tracking-tight">
             Upcoming Events
           </h2>
-          <p className="text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed">
             Join us for our upcoming theatre performances, workshops, and exclusive cultural events. Secure your spot today.
           </p>
         </div>
@@ -124,7 +124,7 @@ export function Events() {
             </div>
           </div>
         ) : (
-          <div className={`grid gap-8 ${events.length === 1
+          <div className={`grid gap-6 md:gap-8 ${events.length === 1
             ? 'grid-cols-1'
             : events.length === 2
               ? 'grid-cols-1 md:grid-cols-2'
@@ -178,7 +178,7 @@ export function Events() {
                     </div>
                   </div>
 
-                  <div className={`p-8 flex flex-col flex-grow ${events.length === 1 ? 'lg:w-[55%]' : ''}`}>
+                  <div className={`p-5 sm:p-8 flex flex-col flex-grow ${events.length === 1 ? 'lg:w-[55%]' : ''}`}>
                     <div className={`flex flex-col gap-2 mb-4`}>
                       <div className="flex items-center text-slate-500 text-sm font-medium">
                         <svg xmlns="http://www.w3.org/2000/svg" className="mr-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -234,14 +234,14 @@ export function Events() {
                       </div>
                     )}
 
-                    <div className="mt-auto pt-6 border-t border-slate-100 flex items-center justify-between">
+                    <div className="mt-auto pt-5 border-t border-slate-100 flex items-center justify-between gap-3">
                       <div className="text-sm font-semibold text-slate-800">
                         {event.sponsor_logos && event.sponsor_logos.length > 0 ? "Sponsored Event" : "Standard Ticket"}
                       </div>
                       <Link href={`/tickets?event=${event.id}`}>
                         <Button
                           size="sm"
-                          className="bg-slate-900 hover:bg-primary text-white transition-colors duration-300 shadow-sm font-medium h-10 px-6 rounded-lg text-sm"
+                          className="bg-slate-900 hover:bg-primary text-white transition-colors duration-300 shadow-sm font-medium h-11 px-6 rounded-lg text-sm"
                         >
                           Book Now
                         </Button>
@@ -254,7 +254,7 @@ export function Events() {
           </div>
         )}
 
-        <div className="text-center mt-16 pb-8">
+        <div className="text-center mt-10 md:mt-16 pb-4 md:pb-8">
           <Link href="/events">
             <Button className="bg-white text-slate-900 border border-slate-300 hover:border-slate-400 hover:bg-slate-50 px-8 py-6 text-base font-semibold rounded-xl shadow-sm transition-all duration-300 h-auto">
               View All Upcoming Events

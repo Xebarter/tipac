@@ -4,7 +4,8 @@ import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { generateTicketPDF } from "@/lib/ticketGenerator";
+import { generateTicketPDF, warmUpTicketGenerator } from "@/lib/ticketGenerator";
+import PaymentProgress, { type PaymentStage } from "@/components/PaymentProgress";
 
 export default function PaymentCompleteContent() {
   const router = useRouter();
@@ -14,6 +15,20 @@ export default function PaymentCompleteContent() {
   const [loading, setLoading] = useState(true);
   const [ticketData, setTicketData] = useState<any>(null);
   const [downloading, setDownloading] = useState(false);
+  const [stage, setStage] = useState<PaymentStage>("verifying");
+
+  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+  // Load the PDF libraries while we wait for the payment, so the ticket is ready instantly.
+  useEffect(() => {
+    warmUpTicketGenerator();
+  }, []);
+
+  // Let the progress ring finish at 100% before revealing the result.
+  const finishProgress = async () => {
+    setStage("done");
+    await sleep(550);
+  };
 
   const isIOSDevice = () => {
     if (typeof navigator === "undefined") return false;
@@ -110,8 +125,8 @@ export default function PaymentCompleteContent() {
         }
 
         try {
-          const maxAttempts = 8;
-          const delayMs = 2500;
+          const maxAttempts = 60;
+          const delayMs = 1200;
           let confirmed = false;
 
           for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -140,11 +155,12 @@ export default function PaymentCompleteContent() {
                 return;
               }
             }
-            await new Promise((res) => setTimeout(res, delayMs));
+            if (attempt < maxAttempts - 1) await sleep(delayMs);
           }
 
           if (confirmed) {
             setPaymentStatus("successful");
+            setStage("preparing");
             const ticketResponse = await fetch(`/api/tickets/fetch/${ticketIdParam}`);
             const ticketPayload = await ticketResponse.json().catch(() => null);
             if (ticketResponse.ok && ticketPayload) {
@@ -155,6 +171,7 @@ export default function PaymentCompleteContent() {
               if (!downloadSuccess) {
                 console.warn("Automatic ticket download skipped or failed");
               }
+              await finishProgress();
             } else {
               setPaymentStatus("Ticket retrieval failed");
             }
@@ -197,8 +214,8 @@ export default function PaymentCompleteContent() {
       }
 
       try {
-        const maxAttempts = 6;
-        const delayMs = 3000;
+        const maxAttempts = 40;
+        const delayMs = 1200;
         let statusData: any = null;
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -226,9 +243,12 @@ export default function PaymentCompleteContent() {
             if (desc.includes("completed") || desc.includes("successful")) {
               break;
             }
+            if (desc.includes("failed") || desc.includes("invalid")) {
+              break;
+            }
           }
 
-          await new Promise((res) => setTimeout(res, delayMs));
+          if (attempt < maxAttempts - 1) await sleep(delayMs);
         }
 
         if (!statusData) {
@@ -246,6 +266,7 @@ export default function PaymentCompleteContent() {
           .toLowerCase();
 
         if (finalDesc.includes("completed") || finalDesc.includes("successful")) {
+          setStage("preparing");
           let ticketResponse = await fetch(`/api/tickets/fetch/${orderTrackingId}`);
 
           if (!ticketResponse.ok) {
@@ -263,6 +284,7 @@ export default function PaymentCompleteContent() {
             if (!downloadSuccess) {
               console.warn("Automatic ticket download failed - user can use manual download button");
             }
+            await finishProgress();
           } else {
             setPaymentStatus("Ticket retrieval failed");
           }
@@ -296,15 +318,16 @@ export default function PaymentCompleteContent() {
     <div className="w-full max-w-md sm:max-w-lg mx-auto">
       <div className="rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-md shadow-2xl shadow-black/50 px-5 py-8 sm:px-10 sm:py-12 text-center">
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-10 animate-in fade-in duration-300">
-            <div className="relative mb-6 h-16 w-16">
-              <div className="absolute inset-0 rounded-full border-4 border-white/10" />
-              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-blue-500 animate-spin" />
-            </div>
-            <p className="text-lg font-semibold text-white mb-1">Verifying payment</p>
-            <p className="text-sm text-gray-400">
-              Please keep this page open. This only takes a moment.
-            </p>
+          <div className="py-4 animate-in fade-in duration-300">
+            <PaymentProgress
+              stage={stage}
+              steps={["Payment approved", "Confirm payment", "Prepare ticket"]}
+              subtitle={
+                stage === "verifying"
+                  ? "Please keep this page open. This only takes a few seconds."
+                  : undefined
+              }
+            />
           </div>
         ) : (
           <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">

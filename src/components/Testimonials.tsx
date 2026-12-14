@@ -30,26 +30,26 @@ export function Testimonials() {
   ];
 
   return (
-    <section className="w-full py-16 bg-slate-50">
+    <section className="w-full py-14 sm:py-16 bg-slate-50">
       <div className="container">
-        <h2 className="text-3xl font-bold text-center mb-4">Our Team</h2>
-        <p className="text-center text-muted-foreground mb-12 max-w-2xl mx-auto">
+        <h2 className="text-2xl sm:text-3xl font-bold text-center mb-4">Our Team</h2>
+        <p className="text-center text-muted-foreground mb-8 sm:mb-12 max-w-2xl mx-auto">
           Meet the passionate individuals behind TIPAC who are dedicated to transforming children's lives through theatrical arts
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
           {teamMembers.map((member) => (
             <div
               key={member.name}
               className="bg-background rounded-lg border border-border p-6 shadow-sm flex flex-col items-center text-center transition-all duration-300 hover:shadow-lg"
             >
-              <div className="relative w-48 h-48 rounded-full overflow-hidden mb-6 border-4 border-accent">
+              <div className="relative w-36 h-36 sm:w-48 sm:h-48 rounded-full overflow-hidden mb-6 border-4 border-accent">
                 <Image
                   src={member.image}
                   alt={member.name}
                   fill
                   className="object-cover"
-                  sizes="192px"
+                  sizes="(max-width: 640px) 144px, 192px"
                 />
               </div>
               <h3 className="text-xl font-bold mb-1">{member.name}</h3>
@@ -60,7 +60,7 @@ export function Testimonials() {
                 <div className="flex flex-col space-y-4">
                   <Link
                     href={`mailto:${member.email}`}
-                    className="flex items-center justify-center text-sm hover:text-primary transition-colors"
+                    className="flex items-center justify-center text-sm hover:text-primary transition-colors min-h-11 break-all"
                   >
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -82,7 +82,7 @@ export function Testimonials() {
 
                   <Link
                     href={`tel:${member.phone.replace(/\s+/g, '')}`}
-                    className="flex items-center justify-center text-sm hover:text-primary transition-colors"
+                    className="flex items-center justify-center text-sm hover:text-primary transition-colors min-h-11 break-all"
                   >
                     <svg
                       xmlns="http://www.w3.org/2000/svg"

@@ -90,6 +90,23 @@
   }
 }
 
+/* Hero slide progress: runs for the slide duration, then advances the carousel */
+@keyframes hero-progress {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hero-progress-bar {
+  animation-name: hero-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
 @keyframes fade-in-up {
   0% {
     opacity: 0;

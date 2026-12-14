@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import ClientBody from "./ClientBody";
 export const metadata: Metadata = {
@@ -26,6 +26,13 @@ export const metadata: Metadata = {
     description: "Empowering children through the art of theatre in Uganda",
     images: ["/og-image.jpg"], // Relative path
   },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover", // enables env(safe-area-inset-*) on notched phones
+  themeColor: "#0b0b12",
 };
 
 export default function RootLayout({
