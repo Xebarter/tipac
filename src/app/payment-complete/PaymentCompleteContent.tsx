@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -25,31 +25,71 @@ export default function PaymentCompleteContent() {
     return iOSByUA || iPadOSDesktopMode;
   };
 
-  const downloadTicket = async (ticket: any) => {
+  // Cache the generated PDF so that tapping "Download Ticket" can trigger the
+  // download synchronously inside the user gesture. Mobile browsers (especially
+  // iOS Safari and Android Chrome) block or cancel downloads/new tabs that are
+  // started after a long async operation such as PDF generation.
+  const pdfCacheRef = useRef<{ ticketId: string; blob: Blob } | null>(null);
+
+  const getTicketBlob = async (ticket: any): Promise<Blob> => {
+    if (pdfCacheRef.current && pdfCacheRef.current.ticketId === ticket.id) {
+      return pdfCacheRef.current.blob;
+    }
+    const blob = await generateTicketPDF(ticket);
+    pdfCacheRef.current = { ticketId: ticket.id, blob };
+    return blob;
+  };
+
+  const saveBlob = (blob: Blob, filename: string) => {
+    // Make sure the blob has the right MIME type (some mobile browsers need it)
+    const pdfBlob =
+      blob.type === "application/pdf"
+        ? blob
+        : new Blob([blob], { type: "application/pdf" });
+    const url = URL.createObjectURL(pdfBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    if (isIOSDevice()) {
+      // iOS Safari ignores the `download` attribute for blobs; open the PDF in a
+      // new tab instead, from where the user can share/save it.
+      a.target = "_blank";
+      a.rel = "noopener";
+    } else {
+      a.download = filename;
+    }
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Never revoke immediately: Android Chrome / Safari hand the blob URL to the
+    // download manager asynchronously and revoking early cancels the download.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
+  const downloadTicket = async (ticket: any, opts: { auto?: boolean } = {}) => {
     try {
+      // iOS blocks programmatic new tabs/downloads that aren't triggered by a tap,
+      // so the automatic attempt is skipped there. The user taps the button instead.
+      if (opts.auto && isIOSDevice()) return false;
+
       setDownloading(true);
-      const blob = await generateTicketPDF(ticket);
-      const url = URL.createObjectURL(blob);
-      if (isIOSDevice()) {
-        // On iOS, navigation to the blob URL is more reliable than programmatic download.
-        window.location.href = url;
-        // Don't revoke immediately; Safari needs time to load the blob.
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-      } else {
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `tipac-ticket-${ticket.id.substring(0, 8)}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
+      const blob = await getTicketBlob(ticket);
+      saveBlob(blob, `tipac-ticket-${ticket.id.substring(0, 8)}.pdf`);
       setDownloading(false);
-      return true; // Successfully downloaded
+      return true;
     } catch (error) {
       console.error("Error generating ticket PDF:", error);
       setDownloading(false);
-      return false; // Failed to download
+      return false;
+    }
+  };
+
+  // Pre-generate the PDF so the button works instantly on tap.
+  const prepareTicket = async (ticket: any) => {
+    try {
+      await getTicketBlob(ticket);
+    } catch (error) {
+      console.error("Error pre-generating ticket PDF:", error);
     }
   };
 
@@ -109,10 +149,11 @@ export default function PaymentCompleteContent() {
             const ticketPayload = await ticketResponse.json().catch(() => null);
             if (ticketResponse.ok && ticketPayload) {
               const ticket = ticketPayload.ticket || ticketPayload;
+              await prepareTicket(ticket);
               setTicketData(ticket);
-              const downloadSuccess = await downloadTicket(ticket);
+              const downloadSuccess = await downloadTicket(ticket, { auto: true });
               if (!downloadSuccess) {
-                console.warn("Automatic ticket download failed");
+                console.warn("Automatic ticket download skipped or failed");
               }
             } else {
               setPaymentStatus("Ticket retrieval failed");
@@ -215,9 +256,10 @@ export default function PaymentCompleteContent() {
 
           if (ticketResponse.ok && ticketPayload) {
             const ticket = ticketPayload.ticket || ticketPayload;
+            await prepareTicket(ticket);
             setTicketData(ticket);
 
-            const downloadSuccess = await downloadTicket(ticket);
+            const downloadSuccess = await downloadTicket(ticket, { auto: true });
             if (!downloadSuccess) {
               console.warn("Automatic ticket download failed - user can use manual download button");
             }
@@ -242,103 +284,137 @@ export default function PaymentCompleteContent() {
     fetchPaymentStatus();
   }, [searchParams]);
 
+  const isSuccess =
+    !!paymentStatus &&
+    (paymentStatus.toLowerCase().includes("completed") ||
+      paymentStatus.toLowerCase().includes("successful"));
+
+  const actionBase =
+    "w-full h-14 sm:h-12 rounded-xl text-base font-semibold touch-manipulation select-none transition-all duration-200 active:scale-[0.98]";
+
   return (
-    <section className="py-16 bg-gradient-to-b from-gray-900 to-black relative overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.05)_0%,transparent_70%)] pointer-events-none" />
-
-      <div className="container mx-auto px-4 relative z-10">
-        <div className="max-w-2xl mx-auto text-center">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center py-12">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mb-4"></div>
-              <p className="text-gray-300">Verifying payment status...</p>
+    <div className="w-full max-w-md sm:max-w-lg mx-auto">
+      <div className="rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-md shadow-2xl shadow-black/50 px-5 py-8 sm:px-10 sm:py-12 text-center">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-10 animate-in fade-in duration-300">
+            <div className="relative mb-6 h-16 w-16">
+              <div className="absolute inset-0 rounded-full border-4 border-white/10" />
+              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-blue-500 animate-spin" />
             </div>
-          ) : (
-            <>
-              {paymentStatus?.toLowerCase().includes("completed") || paymentStatus?.toLowerCase().includes("successful") ? (
-                <>
-                  <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-6 border border-green-500/30">
-                    <svg className="w-10 h-10 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
-                    </svg>
+            <p className="text-lg font-semibold text-white mb-1">Verifying payment</p>
+            <p className="text-sm text-gray-400">
+              Please keep this page open. This only takes a moment.
+            </p>
+          </div>
+        ) : (
+          <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+            {isSuccess ? (
+              <>
+                <div className="mx-auto mb-6 flex h-20 w-20 sm:h-24 sm:w-24 items-center justify-center rounded-full bg-green-500/15 ring-8 ring-green-500/10 border border-green-500/40">
+                  <svg
+                    className="h-10 w-10 sm:h-12 sm:w-12 text-green-400"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
+                  </svg>
+                </div>
+                <h1 className="text-2xl sm:text-4xl font-bold text-white mb-3 leading-tight">
+                  Payment Successful!
+                </h1>
+                <p className="text-base sm:text-lg text-gray-300 mb-4 leading-relaxed">
+                  Thank you for your purchase. Your ticket has been confirmed.
+                </p>
+                {orderId && (
+                  <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-sm text-gray-300 mb-6">
+                    <span className="text-gray-500">Order</span>
+                    <span className="font-mono tracking-wide">{orderId.substring(0, 8)}</span>
                   </div>
-                  <h1 className="text-4xl font-bold text-white mb-4">Payment Successful!</h1>
-                  <p className="text-lg text-gray-300 mb-2">
-                    Thank you for your purchase. Your ticket has been confirmed.
-                  </p>
-                  <p className="text-gray-400 mb-2">
-                    Your ticket is downloading automatically. Check your downloads folder.
-                  </p>
-                  {orderId && (
-                    <p className="text-gray-400 mb-8">
-                      Order ID: {orderId.substring(0, 8)}...
-                    </p>
-                  )}
-                  {ticketData && (
-                    <div className="my-8">
-                      <Button
-                        onClick={() => downloadTicket(ticketData)}
-                        disabled={downloading}
-                        className="mb-6 bg-gradient-to-r from-purple-600 to-blue-600 hover:opacity-90 px-8 py-6 text-lg font-semibold"
-                      >
-                        {downloading ? (
-                          <>
-                            <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                            </svg>
-                            Preparing Download...
-                          </>
-                        ) : (
-                          <>
-                            <svg className="w-5 h-5 mr-2 inline-block" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
-                            </svg>
-                            Download Ticket
-                          </>
-                        )}
-                      </Button>
-                      <p className="text-gray-400 text-sm mt-2">
-                        Click the button above if your ticket didn't download automatically
-                      </p>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="w-20 h-20 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-6 border border-red-500/30">
-                    <svg className="w-10 h-10 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path>
-                    </svg>
-                  </div>
-                  <h1 className="text-4xl font-bold text-white mb-4">Payment Issue</h1>
-                  <p className="text-lg text-gray-300 mb-2">
-                    There was an issue with your payment.
-                  </p>
-                  {paymentStatus && (
-                    <p className="text-gray-400 mb-8">
-                      Status: {paymentStatus}
-                    </p>
-                  )}
-                </>
-              )}
+                )}
 
-              <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                <Link href="/tickets">
-                  <Button className="bg-gradient-to-r from-purple-600 to-blue-600 hover:opacity-90">
-                    Buy More Tickets
-                  </Button>
-                </Link>
-                <Link href="/">
-                  <Button variant="outline" className="border-gray-600 text-white hover:bg-gray-800">
-                    Return Home
-                  </Button>
-                </Link>
-              </div>
-            </>
-          )}
-        </div>
+                {ticketData && (
+                  <div className="mt-2 mb-2">
+                    <Button
+                      onClick={() => downloadTicket(ticketData)}
+                      disabled={downloading}
+                      className={`${actionBase} bg-gradient-to-r from-purple-600 to-blue-600 text-white shadow-lg shadow-purple-900/40 hover:opacity-90 disabled:opacity-70`}
+                    >
+                      {downloading ? (
+                        <>
+                          <svg className="animate-spin mr-3 h-6 w-6 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                          </svg>
+                          Preparing Download...
+                        </>
+                      ) : (
+                        <>
+                          <svg className="mr-3 h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                          </svg>
+                          Download Ticket
+                        </>
+                      )}
+                    </Button>
+                    <p className="mt-3 text-sm text-gray-400 leading-relaxed">
+                      {isIOSDevice()
+                        ? "Tap the button to open your ticket, then use Share to save it."
+                        : "Your ticket downloads automatically. Didn't get it? Tap the button above."}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="mx-auto mb-6 flex h-20 w-20 sm:h-24 sm:w-24 items-center justify-center rounded-full bg-red-500/15 ring-8 ring-red-500/10 border border-red-500/40">
+                  <svg
+                    className="h-10 w-10 sm:h-12 sm:w-12 text-red-400"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </div>
+                <h1 className="text-2xl sm:text-4xl font-bold text-white mb-3 leading-tight">
+                  Payment Issue
+                </h1>
+                <p className="text-base sm:text-lg text-gray-300 mb-4 leading-relaxed">
+                  There was an issue with your payment.
+                </p>
+                {paymentStatus && (
+                  <div className="mb-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200 break-words">
+                    {paymentStatus}
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="mt-8 flex flex-col gap-3 pb-[env(safe-area-inset-bottom)]">
+              <Button
+                asChild
+                className={`${actionBase} ${
+                  isSuccess
+                    ? "bg-white/10 text-white border border-white/15 hover:bg-white/15"
+                    : "bg-gradient-to-r from-purple-600 to-blue-600 text-white shadow-lg shadow-purple-900/40 hover:opacity-90"
+                }`}
+              >
+                <Link href="/tickets">Buy More Tickets</Link>
+              </Button>
+              <Button
+                asChild
+                variant="outline"
+                className={`${actionBase} border-white/20 bg-transparent text-white hover:bg-white/10 hover:text-white`}
+              >
+                <Link href="/">Return Home</Link>
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
-    </section>
+    </div>
   );
 }
